@@ -312,9 +312,14 @@ def klucze_zawodnikow(players: list, kursy_dwa: dict, value_bets: list,
 # przy którym klucz powstał, idzie w polu `prog` i strona nie proponuje niższego.
 PROG_KURSU_LINII = 1.30
 PROGI_POKRYCIA_LINII = (0.5, 0.6, 0.7)
-# 1,3 MB surowo = ~1,73 MB po base64 – pod limitem 2 MB z zapasem na nagłówki
-# wpisu (05.11: właściciel chce 5/10 i 3/5 zawsze; weekendy mają ~2× ofertę)
-MAX_BAJTOW_LINII = 1_300_000
+# ⚑ 08.11: BEZPIECZNIK WAGI STRONY, NIE DATA CACHE. Do 08.11 było tu 1,3 MB
+# (limit Data Cache 2 MB po base64), więc w piątek i sobotę (1,66 MB przy
+# 50%) próg rósł do 60–70% i na stronie znikały progi 5/10 i 6/10. Od 08.11
+# klucz tnie się na części od 0,8 MB (`supa.PROG_SZARDU_KLUCZY`), każda
+# w Data Cache osobno. Zostaje waga strony Mecze – przeglądarka dostaje cały
+# klucz. Zmierzone 08.11 (build lokalny): 1,0 MB → HTML 1,8 MB (333 KB gzip),
+# 1,73 MB → 2,7 MB (508 KB), 2,54 MB → 3,6 MB (704 KB). 2,2 MB ≈ 3,3 MB HTML.
+MAX_BAJTOW_LINII = 2_200_000
 # okno 10: co najmniej 7 rozegranych; okno 5: co najmniej 4 – inaczej
 # „5/5 przy pięciu meczach bez gry” udaje pewniaka (właściciel 15.10 przyjął
 # 80% / od 1,40 / min. 7: pomiar 10–58 linii na dzień przy 13–54 meczach)
@@ -461,6 +466,8 @@ def klucz_linii_dnia(players: list, kursy_dwa: dict, mecze: list,
         if bajty <= MAX_BAJTOW_LINII:
             break
         print(f"Linie dnia: {bajty} B przy pokryciu od {prog:.0%} – ponad "
-              f"{MAX_BAJTOW_LINII} B (limit Data Cache strony), biorę wyższy próg",
+              f"{MAX_BAJTOW_LINII} B (waga strony Mecze), biorę wyższy próg",
               flush=True)
+    print(f"Linie dnia: {len(out.get('linie') or [])} linii, {bajty} B, pokrycie "
+          f"od {out.get('prog', 0):.0%}", flush=True)
     return out

@@ -266,3 +266,61 @@ def test_kontrola_kawalkow_nie_rusza_payloadu(baza, monkeypatch):
     assert supa.put_key("typy_wyniki", payload) is True
     assert payload == wzor
     assert supa.get_key_ok("typy_wyniki") == (wzor, True)
+
+
+def _linie_dnia(n: int) -> dict:
+    """Payload w kształcie `linie_dnia` w2 (zaw, forma, druzyny, linie)."""
+    return {
+        "w": 2, "prog": 0.5,
+        "zaw": {str(i): [f"Zawodnik {i}", "M", "Drużyna", True, [[20400, i % 7]]]
+                for i in range(n)},
+        "forma": {f"{i}|shots": [[1, 2, 0, 3, 1, 2, 2, 0, 1, 4], [90] * 10, None]
+                  for i in range(n)},
+        "druzyny": [f"Rywal {j}" for j in range(7)],
+        "linie": [[4000000000 + i // 20, i, "shots", 1.5, 1.9, 2.0] for i in range(n)],
+    }
+
+
+def test_prog_klucza_nizszy_od_globalnego(monkeypatch):
+    """08.11: `linie_dnia` tnie się od własnego progu, reszta jak dotąd;
+    globalny próg mniejszy od klucza wygrywa (testy go zmniejszają)."""
+    monkeypatch.setattr(supa, "PROG_SZARDU_KLUCZY", {"linie_dnia": 800_000})
+    assert supa.prog_szardu("linie_dnia") == 800_000
+    assert supa.cel_czesci("linie_dnia") == 800_000
+    assert supa.prog_szardu("players") == supa.PROG_SZARDU
+    assert supa.cel_czesci("players") == supa.CEL_CZESCI
+    monkeypatch.setattr(supa, "PROG_SZARDU", 500)
+    assert supa.prog_szardu("linie_dnia") == 500
+
+
+def test_linie_dnia_ida_w_czesciach_od_wlasnego_progu(baza, monkeypatch):
+    """Klucz poniżej globalnego progu, ale ponad progiem `linie_dnia` – idzie
+    w częściach nie cięższych od celu i wraca bit w bit (także kolejność linii
+    i numery rywali w `druzyny`, do których odwołuje się `zaw`)."""
+    linie = _linie_dnia(600)
+    waga = supa.waga(linie)
+    assert waga < supa.PROG_SZARDU
+    cel = waga // 3
+    monkeypatch.setattr(supa, "PROG_SZARDU_KLUCZY", {"linie_dnia": cel})
+    assert supa.put_key("linie_dnia", linie) is True
+    ile = supa.ile_czesci(baza.dane["linie_dnia"])
+    assert ile is not None and ile >= 3
+    for nr in range(ile):
+        cz = baza.dane[supa.klucz_czesci("linie_dnia", nr)]
+        assert supa.waga(cz) <= cel * 1.05, f"część {nr} cięższa od celu"
+    assert supa.get_key_ok("linie_dnia") == (linie, True)
+    # ten sam payload pod innym kluczem jedzie w całości
+    assert supa.put_key("matches", linie) is True
+    assert supa.ile_czesci(baza.dane["matches"]) is None
+
+
+def test_linie_dnia_po_odchudzeniu_wracaja_w_calosci(baza, monkeypatch):
+    """Sobota w częściach, niedziela mała: pod kluczem cały payload, stare
+    części sprzątnięte (strona czyta główny klucz – marker by ją zmylił)."""
+    duze, male = _linie_dnia(600), _linie_dnia(20)
+    monkeypatch.setattr(supa, "PROG_SZARDU_KLUCZY",
+                        {"linie_dnia": supa.waga(duze) // 3})
+    assert supa.put_key("linie_dnia", duze) is True
+    assert supa.put_key("linie_dnia", male) is True
+    assert baza.dane["linie_dnia"] == male
+    assert not [k for k in baza.dane if k.startswith("linie_dnia__cz")]

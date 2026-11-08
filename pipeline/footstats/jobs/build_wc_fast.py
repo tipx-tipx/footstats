@@ -1708,6 +1708,22 @@ def do_pomiaru_pokrycia(rynek, kurs, oczekiwane_minuty, trafione: int,
     return trafione / rozegrane >= POMIAR_POKRYCIA_MIN - 1e-9
 
 
+def linia_juz_w_ksiedze(klucze_ksiegi, mecz_id, podmiot, rynek, linia) -> bool:
+    """Czy linia pomiaru („powyżej”) ma już rekord w księdze.
+
+    ⚑ 08.11: limity pomiarów (600 pokrycia, 300 szerokiego) liczyły także
+    linie, które już leżały w księdze – `_dopisz_nowe` i tak ich nie dopisuje.
+    Pętla idzie po zawodnikach zawsze w tej samej kolejności, więc ~94%
+    budżetu szło na powtórki tych samych linii z początku listy (nowych ~35
+    na cykl), a reszta czekała do gwizdka albo nie wchodziła wcale. Klucz jak
+    w `rozliczanie._klucz`, żeby „już jest” znaczyło dokładnie to samo co przy
+    dopisywaniu."""
+    return rozliczanie._klucz({
+        "mecz_id": mecz_id, "podmiot": podmiot, "rynek_kod": rynek,
+        "linia": linia, "strona": "powyzej",
+    }) in klucze_ksiegi
+
+
 # ⚑ CZAS CYKLU, ETAP 2 (05.11, zgoda właściciela: „z głową i dobrze
 # przemyślane – co jeśli nagle się pojawi”). Pętla zawodników nie liczy meczu,
 # w którym ANI Superbet, ANI Betclic nie mają żadnego zawodnika – w cyklu
@@ -6400,6 +6416,9 @@ def _main_impl(tryb=None):
     # Dlatego wypis jest teraz odporny na oba kształty i stoi PO ustawieniu
     # korekty, a nie przed jej użyciem.
     korekta_strumieni, _proby = {}, {}
+    # pusta, gdy odczyt padnie w warstwie niżej (warstwa łapie wyjątek) –
+    # pomiary niżej (`_klucze_ksiegi_pomiaru`) czytają ją bez NameError
+    _ksiega: dict = {}
     with rozliczanie.warstwa_uczenia("korekta_strumienia") as _w:
         # księgę czytamy RAZ i podajemy obu funkcjom — inaczej ten sam klucz
         # (ponad dwa tysiące wpisów) leciałby z Supabase dwukrotnie
@@ -7388,6 +7407,10 @@ def _main_impl(tryb=None):
     pomiar_szeroki: list[dict] = []
     # ile z nich to pomiar pokrycia (osobny budżet, patrz POMIAR_POKRYCIA_KURS)
     _n_pomiaru_pokrycia = [0]
+    # linie pomiaru, które już są w księdze – nie zjadają budżetu (patrz
+    # `linia_juz_w_ksiedze`)
+    _klucze_ksiegi_pomiaru = set(_ksiega)
+    _pomiar_juz_w_ksiedze = [0]
 
     # PEŁNE POKRYCIE p_model per (zawodnik, rynek, linia) — dla scannera value
     # betów STS. Model „widzi" KAŻDĄ kwotowaną linię, nie tylko te, które weszły
@@ -8239,6 +8262,11 @@ def _main_impl(tryb=None):
                             and _n_pomiaru_pokrycia[0] < POMIAR_POKRYCIA_MAX_CYKL
                             and do_pomiaru_pokrycia(mk, over_odd, _mm_zaw.expected_minutes,
                                                     _pt10, _pz10, ts))
+            if ((_do_szerokiego or _do_pokrycia)
+                    and linia_juz_w_ksiedze(_klucze_ksiegi_pomiaru, mid,
+                                            tr.player_name, mk, l)):
+                _pomiar_juz_w_ksiedze[0] += 1
+                _do_szerokiego = _do_pokrycia = False
             if _do_pokrycia:
                 _n_pomiaru_pokrycia[0] += 1
             if _do_szerokiego or _do_pokrycia:
@@ -13148,7 +13176,8 @@ def _main_impl(tryb=None):
     print(f"Szeroki zapis kandydatów (zawodnicy, kurs {POMIAR_SZEROKI_KURS[0]:.2f}"
           f"–{POMIAR_SZEROKI_KURS[1]:.2f}): {len(_szerokie)} linii do księgi "
           f"(zebrano {len(pomiar_szeroki)}, limit cyklu {POMIAR_SZEROKI_MAX_CYKL}; "
-          f"w tym pomiar pokrycia {_n_pomiaru_pokrycia[0]}, limit {POMIAR_POKRYCIA_MAX_CYKL})")
+          f"w tym pomiar pokrycia {_n_pomiaru_pokrycia[0]}, limit {POMIAR_POKRYCIA_MAX_CYKL}; "
+          f"pominięte, bo już w księdze: {_pomiar_juz_w_ksiedze[0]})")
 
     # ⚑ KALENDARZ DRUŻYNY W KSIĘDZE (2026-10-18, plan „90%”, rozbiór przegranych)
     # — patrz `argumenty.kalendarz`. Następny mecz tylko z listy meczów cyklu

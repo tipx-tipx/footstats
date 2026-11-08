@@ -116,6 +116,44 @@ def test_ksiega_zapisuje_kalendarz_i_sklad_drabinki():
     assert rec["pokrycie_z"] == 10 and rec["forma5_traf"] == 4 and rec["minuty_sr6"] == 84.0
 
 
+def test_ksiega_zapisuje_znacznik_pomiaru_pokrycia():
+    """08.11: znacznik ginął na białej liście `_dopisz_nowe` (0 rekordów z nim)."""
+    log: dict = {}
+    R._dopisz_nowe(log, [_typ(odrzucony=True, pomiar_pokrycia=True,
+                              odrzucenie_powod=R.POWOD_POMIARU_SZEROKIEGO),
+                         _typ(linia=2.5, odrzucony=True,
+                              odrzucenie_powod=R.POWOD_POMIARU_SZEROKIEGO)])
+    z_flaga = [r for r in log.values() if r.get("pomiar_pokrycia")]
+    assert len(log) == 2 and len(z_flaga) == 1
+    assert z_flaga[0]["linia"] == 1.5
+    # szeroki zapis bez flagi nie dostaje pola „False”
+    assert "pomiar_pokrycia" not in next(r for r in log.values() if r["linia"] == 2.5)
+
+
+def test_linia_juz_w_ksiedze_ten_sam_klucz_co_dopisywanie():
+    """08.11: limit pomiaru liczy tylko linie spoza księgi – „już jest” musi
+    znaczyć to samo co w `_dopisz_nowe` (klucz po znormalizowanym nazwisku)."""
+    log: dict = {}
+    R._dopisz_nowe(log, [_typ(podmiot="Thiago Almada", mecz_id=77, linia=0.5,
+                              rynek_kod="sot", odrzucony=True,
+                              odrzucenie_powod=R.POWOD_POMIARU_SZEROKIEGO)])
+    klucze = set(log)
+    assert B.linia_juz_w_ksiedze(klucze, 77, "Thiago Almada", "sot", 0.5)
+    assert not B.linia_juz_w_ksiedze(klucze, 77, "Thiago Almada", "sot", 1.5)
+    assert not B.linia_juz_w_ksiedze(klucze, 78, "Thiago Almada", "sot", 0.5)
+    assert not B.linia_juz_w_ksiedze(klucze, 77, "Thiago Almada", "shots", 0.5)
+    assert not B.linia_juz_w_ksiedze(set(), 77, "Thiago Almada", "sot", 0.5)
+
+
+def test_limit_pomiaru_nie_liczy_linii_z_ksiegi():
+    """Pętla sprawdza księgę, zanim linia zje budżet pomiaru (strażnik źródła)."""
+    src = inspect.getsource(B._main_impl)
+    i_spr = src.index("linia_juz_w_ksiedze(_klucze_ksiegi_pomiaru")
+    i_licz = src.index("_n_pomiaru_pokrycia[0] += 1")
+    assert i_spr < i_licz
+    assert "_do_szerokiego = _do_pokrycia = False" in src[i_spr:i_licz]
+
+
 def test_kalendarz_dopisany_do_nierozliczonego_rekordu():
     log: dict = {}
     R._dopisz_nowe(log, [_typ()])

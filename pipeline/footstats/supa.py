@@ -686,6 +686,26 @@ PROG_SZARDU = 1_500_000      # powyżej tej wagi zapis idzie w kawałkach
 CEL_CZESCI = 1_200_000       # docelowa waga jednego kawałka
 MARKER_CZESCI = "__czesci"
 
+# ⚑ NIŻSZY PRÓG DLA KLUCZY, KTÓRE STRONA CZYTA W CAŁOŚCI (08.11). Klucz
+# 1,3–1,5 MB jechał w jednym kawałku, a strona trzyma odpowiedź w Data Cache
+# po base64 (×4/3) – czyli ~2 MB, na samym limicie ([[data-cache-2mb]]).
+# `linie_dnia` miał więc własny bezpiecznik 1,3 MB, który w piątek i sobotę
+# (1,66 MB przy 50%) podnosił próg pokrycia do 60–70% – na stronie znikały
+# progi 5/10 i 6/10 akurat w najruchliwszy dzień. Teraz tnie się od 0,8 MB:
+# także w zwykły dzień (~1,2 MB), więc ścieżka części pracuje w KAŻDYM cyklu
+# i jej błąd wyszedłby od razu, a nie dopiero w sobotę.
+PROG_SZARDU_KLUCZY: dict[str, int] = {"linie_dnia": 800_000}
+
+
+def prog_szardu(key: str) -> int:
+    """Waga, powyżej której `key` idzie w kawałkach (globalny albo niższy)."""
+    return min(PROG_SZARDU, PROG_SZARDU_KLUCZY.get(key, PROG_SZARDU))
+
+
+def cel_czesci(key: str) -> int:
+    """Docelowa waga kawałka `key` – nie większa niż jego próg."""
+    return min(CEL_CZESCI, PROG_SZARDU_KLUCZY.get(key, CEL_CZESCI))
+
 
 def klucz_czesci(key: str, nr: int) -> str:
     return f"{key}__cz{int(nr):02d}"
@@ -698,8 +718,9 @@ def ile_czesci(payload) -> int | None:
     return None
 
 
-def _potnij(payload) -> list | None:
-    """Podziel payload na kawałki po ~CEL_CZESCI. None = nie da się dzielić.
+def _potnij(payload, cel: int | None = None) -> list | None:
+    """Podziel payload na kawałki po ~`cel` (domyślnie CEL_CZESCI).
+    None = nie da się dzielić.
 
     Tniemy po elementach najwyższego poziomu, więc kawałek ma ZAWSZE ten sam
     kształt co całość (słownik → słowniki, lista → listy) i sklejenie nie
@@ -712,6 +733,8 @@ def _potnij(payload) -> list | None:
     od limitu tniemy REKURENCYJNIE i owijamy podkawałki z powrotem w jego
     klucz; `sklej_czesci` scala takie słowniki w głąb.
     """
+    if cel is None:
+        cel = CEL_CZESCI
     if isinstance(payload, dict):
         elementy = list(payload.items())
         pusty, dodaj = dict, lambda cz, e: cz.__setitem__(e[0], e[1])
@@ -730,8 +753,8 @@ def _potnij(payload) -> list | None:
         # 1,4 MB, wracał jako trzy „dni" — `{typy: …}`, `{typy: …}`,
         # `{dzien, okazje, …}` — a strona /model padała na `dzien.split`).
         # Gruby element listy jedzie w całości jako własny kawałek.
-        if w > CEL_CZESCI and isinstance(payload, dict):
-            podkawalki = _potnij(element[1])
+        if w > cel and isinstance(payload, dict):
+            podkawalki = _potnij(element[1], cel)
             if podkawalki and len(podkawalki) > 1:
                 if waga_biezacej:
                     czesci.append(biezaca)
@@ -739,7 +762,7 @@ def _potnij(payload) -> list | None:
                 for pod in podkawalki:
                     czesci.append({element[0]: pod})
                 continue
-        if waga_biezacej and waga_biezacej + w > CEL_CZESCI:
+        if waga_biezacej and waga_biezacej + w > cel:
             czesci.append(biezaca)
             biezaca, waga_biezacej = pusty(), 0
         dodaj(biezaca, element)
@@ -973,7 +996,7 @@ def _put_key(key: str, payload) -> bool:
     url, headers = c
     try:
         waga_calosci = len(json.dumps(payload, ensure_ascii=False))
-        if waga_calosci <= PROG_SZARDU:
+        if waga_calosci <= prog_szardu(key):
             if not _wyslij(url, headers, key, payload):
                 return False
             # klucz mógł być wcześniej szardowany i właśnie schudł — wtedy
@@ -981,7 +1004,7 @@ def _put_key(key: str, payload) -> bool:
             _posprzataj_czesci(url, headers, key, 0)
             return True
 
-        czesci = _potnij(payload)
+        czesci = _potnij(payload, cel_czesci(key))
         if czesci is None:      # payload nie do podziału (liczba, napis)
             return _wyslij(url, headers, key, payload)
         blad = _kontrola_czesci(key, payload, czesci)

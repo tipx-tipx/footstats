@@ -1575,6 +1575,10 @@ def _dopisz_nowe(log: dict, value_bets: list[dict]) -> None:
             # odrzucone_pomiar), zanim ktokolwiek ruszy same progi
             "odrzucony": bool(b.get("odrzucony")),
             "odrzucenie_powod": b.get("odrzucenie_powod"),
+            # ⚑ POMIAR POKRYCIA (05.11) – znacznik ginął TUTAJ do 08.11 (w księdze
+            # 0 rekordów z nim); starsze linie pomiaru rozpoznaje się po
+            # kryteriach `build_wc_fast.do_pomiaru_pokrycia` (kurs, pokrycie)
+            **({"pomiar_pokrycia": True} if b.get("pomiar_pokrycia") else {}),
             # POZA PUBLIKACJĄ: "kwarantanna_rynku" (rynek trafia poniżej
             # deklaracji) albo "limit_meczu" (nadmiar typów z jednego meczu).
             # Rozlicza się i UCZY kalibrację, ale nie wchodzi do

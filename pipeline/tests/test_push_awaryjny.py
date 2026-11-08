@@ -155,3 +155,29 @@ def test_brak_odpowiedzi_tez_uruchamia_dosylanie(dane, monkeypatch):
 
     monkeypatch.setattr(P, "_upsert", _upsert)
     assert P.push() is True
+
+
+def test_linie_dnia_ida_przez_szardy_od_wlasnego_progu(dane, monkeypatch):
+    """08.11: `linie_dnia` lżejsze od globalnego progu, ale ponad własnym
+    (`supa.PROG_SZARDU_KLUCZY`) idą przez `put_key`, a nie w paczce – inaczej
+    strona dostałaby je jednym wpisem Data Cache ponad limitem."""
+    linie = {"w": 2, "prog": 0.5, "zaw": {}, "forma": {},
+             "linie": [[1, i, "shots", 1.5, 1.9, None] for i in range(40)]}
+    monkeypatch.setattr(P, "klucze_lekkie", lambda rows, gen: {"linie_dnia": linie})
+    waga = len(json.dumps({"key": "linie_dnia", "payload": linie}))
+    assert waga < supa.PROG_SZARDU
+    monkeypatch.setattr(supa, "PROG_SZARDU_KLUCZY", {"linie_dnia": waga - 1})
+    przez_szardy, przez_paczki = [], []
+    monkeypatch.setattr(supa, "put_key",
+                        lambda k, v: przez_szardy.append(k) or True)
+
+    def _upsert(url, key, payload, opis):
+        przez_paczki.extend(w["key"] for w in json.loads(payload))
+        return _Odp(201)
+
+    monkeypatch.setattr(P, "_upsert", _upsert)
+    assert P.push() is True
+    assert przez_szardy == ["linie_dnia"]
+    assert "linie_dnia" not in przez_paczki
+    # `meta` (stempel cyklu strony) dalej jako ostatni zapis
+    assert przez_paczki[-1] == "meta" or "meta" not in przez_paczki

@@ -227,8 +227,9 @@ def push() -> bool:
     meta_wiersz = [w for w in rows if w["key"] == "meta"]
     rows = [w for w in rows if w["key"] != "meta"]
 
-    lekkie = [w for w in rows if len(json.dumps(w)) <= supa.PROG_SZARDU]
-    ciezkie = [w for w in rows if len(json.dumps(w)) > supa.PROG_SZARDU]
+    # próg per klucz (`supa.prog_szardu`): `linie_dnia` tnie się już od 0,8 MB
+    lekkie = [w for w in rows if len(json.dumps(w)) <= supa.prog_szardu(w["key"])]
+    ciezkie = [w for w in rows if len(json.dumps(w)) > supa.prog_szardu(w["key"])]
     laczna = sum(len(json.dumps(w)) for w in rows)
     print(f"Supabase: wysyłam {len(rows)} snapshotów, {laczna / 1e6:.2f} MB"
           + (f" (w tym {len(ciezkie)} w częściach: "
