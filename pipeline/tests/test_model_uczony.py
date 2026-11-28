@@ -337,9 +337,11 @@ def test_polki_maja_limity_i_granice():
     assert U.limit_polki("wysoka_szansa", "zawodnik") == 10
     assert U.limit_polki("wyzsze_kursy", "druzyna") == 8
     assert U.limit_polki("wysoka_szansa", None) == 12 and U.limit_polki(None, "druzyna") is None
-    assert U.KURS_MAX_PEWNIAKA == {"druzyna": 1.45}
+    # 28.11: zawodnicy 1,45–1,80 schodzą na „wyższe kursy” (ZEJSCIE_WYZSZYCH_KURSOW)
+    assert U.KURS_MAX_PEWNIAKA == {"druzyna": 1.45, "zawodnik": 1.45}
     assert U.polka_dla(1.60, "druzyna") is None
-    assert U.polka_dla(1.60, "zawodnik") == "wysoka_szansa"
+    assert U.polka_dla(1.60, "zawodnik") is None
+    assert U.polka_dla(1.40, "zawodnik") == "wysoka_szansa"
     assert U.polka_dla(1.40, "druzyna") == "wysoka_szansa"
     assert U.POLKI["wyzsze_kursy"]["kurs_max"] == 2.20, (
         "granica 2,20 ma pokrycie w pomiarze: wyżej górna tercja szansy "

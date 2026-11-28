@@ -140,6 +140,20 @@ def opis_pamieci(gdzie: str) -> str:
     return f"[pamięć] {gdzie}: " + ", ".join(c for c in czesci if c)
 
 
+def oddaj_pamiec() -> None:
+    """Oddaj systemowi pamięć po zwolnionej kopii księgi (2026-11-28, etap 1).
+
+    Rekordy księgi to słowniki bez cykli – licznik referencji zwalnia je od
+    razu po `x = None`, ale glibc trzyma zwolnione bloki u siebie i RSS
+    procesu nie spada; `malloc_trim(0)` oddaje je maszynie. Poza Linuksem
+    (Windows lokalnie) nic nie robi. Nie zmienia żadnych danych."""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:  # noqa: BLE001 – brak glibc albo inny system
+        pass
+
+
 def etap(nazwa: str) -> None:
     import time as _t
     teraz = _t.monotonic()

@@ -1364,20 +1364,33 @@ def przez_druga_sciezke(b: dict, polka: str | None,
 
 def przez_zejscie_wyzszych(b: dict, bijace_cene: frozenset | set | None) -> bool:
     """Czy typ BEZ półki wchodzi na „wyższe kursy" zejściem do 1,45
-    (uczony.ZEJSCIE_WYZSZYCH_KURSOW): drużynowy, kurs w paśmie (dolna granica
-    wyłącznie — 1,45 należy jeszcze do wysokiej szansy), rynek|strona bije
-    cenę, p ≥ 1/kurs."""
+    (uczony.ZEJSCIE_WYZSZYCH_KURSOW): kurs w paśmie strumienia (dolna granica
+    wyłącznie — 1,45 należy jeszcze do wysokiej szansy). Drużyny dodatkowo:
+    rynek|strona bije cenę i p ≥ 1/kurs; zawodnicy (28.11) bez tego warunku
+    (`rynek_bije_cene: False`) — reszta bram jak na 1,80–2,20, przy liście."""
     pasmo = uczony.ZEJSCIE_WYZSZYCH_KURSOW.get(str(b.get("podmiot_typ") or ""))
-    if not pasmo or not bijace_cene:
-        return False
-    if f"{b.get('rynek_kod')}|{b.get('strona')}" not in bijace_cene:
+    if not pasmo:
         return False
     try:
         kurs = float(b.get("kurs") or 0.0)
         p = float(b.get("p_przed_sciagnieciem") or b.get("p_model") or 0.0)
     except (TypeError, ValueError):
         return False
-    return pasmo["kurs_min"] < kurs < pasmo["kurs_max"] and p >= 1.0 / kurs
+    if not pasmo["kurs_min"] < kurs < pasmo["kurs_max"]:
+        return False
+    if not pasmo.get("rynek_bije_cene", True):
+        return True
+    if not bijace_cene or f"{b.get('rynek_kod')}|{b.get('strona')}" not in bijace_cene:
+        return False
+    return p >= 1.0 / kurs
+
+
+def zejscie_zawodnika(b: dict) -> bool:
+    """Zawodnik 1,45–1,80 z zejścia „wyższych kursów” (28.11) — w liście dnia
+    idzie PO wszystkich innych typach, żeby nie zabrać nikomu miejsca."""
+    return (b.get("podmiot_typ") == "zawodnik"
+            and uczony.polka_dla(b.get("kurs"), "zawodnik") is None
+            and przez_zejscie_wyzszych(b, None))
 
 
 def polka_typu(b: dict, bijace_cene: frozenset | set | None = None
@@ -2191,8 +2204,14 @@ def wybierz_liste_publikowana(
     kolejnosc.sort(key=lambda b: -priorytet_skladu(b))
     # typy z ogłoszonej listy dnia idą PRZED wszystkim, żeby liczniki doby
     # domkniętej były pełne, zanim rozważymy dołożenie kogoś z ogłoszonym XI
+    # ⚑ ZEJŚCIE ZAWODNIKÓW NA KOŃCU (2026-11-28, właściciel: „bez redukcji
+    # typów”). Zawodnik 1,45–1,80 bierze tylko to, co zostało po wszystkich
+    # innych nowych typach: limity zawodnika (1 na dobę), meczu, rodziny
+    # i strumienia zajmują najpierw dotychczasowe półki — lista bez zejścia
+    # i lista z zejściem mają te same typy 1,20–1,45 i 1,80–2,20.
     kolejnosc.sort(key=lambda b: 0 if (juz_pokazany(b)
-                                      or na_ogloszonej_liscie(b, zamkniete)) else 1)
+                                      or na_ogloszonej_liscie(b, zamkniete))
+                   else 2 if zejscie_zawodnika(b) else 1)
     for b in kolejnosc:
         if b.get("sugestia"):
             lista_pub.append(b)      # sugestia nie jest zakładem, nie liczy się
@@ -7411,6 +7430,12 @@ def _main_impl(tryb=None):
     # `linia_juz_w_ksiedze`)
     _klucze_ksiegi_pomiaru = set(_ksiega)
     _pomiar_juz_w_ksiedze = [0]
+    # ⚑ PAMIĘĆ (2026-11-28, etap 1): to ostatnie użycie tej kopii księgi
+    # (339 MB JSON → kilka GB obiektów). Do dziś żyła do końca cyklu razem
+    # z trzema kolejnymi kopiami i szczyt dochodził do 14,75 GB z 16 GB
+    # runnera („runner lost communication”). Logika bez zmian.
+    _ksiega = None
+    diagnostyka.oddaj_pamiec()
 
     # PEŁNE POKRYCIE p_model per (zawodnik, rynek, linia) — dla scannera value
     # betów STS. Model „widzi" KAŻDĄ kwotowaną linię, nie tylko te, które weszły
@@ -10632,6 +10657,9 @@ def _main_impl(tryb=None):
         linie_log = {}
         wersje_log = {}
         print(f"Spójność kierunku: log niedostępny ({e}) — tylko bieżąca pula")
+    # kopia księgi potrzebna tylko do trzech zbiorów wyżej (pamięć, 28.11)
+    _log_publikacji = None
+    diagnostyka.oddaj_pamiec()
 
     # LISTA DNIA: raz ogłoszona, do końca dnia się nie zmienia. Manifest trzyma
     # skład każdej domkniętej doby produktowej — nieudany odczyt traktujemy jak
@@ -12025,6 +12053,13 @@ def _main_impl(tryb=None):
         zamkniete=_zamkniete,
         oferta_zawodnikow=odds_grid, zrodla_oferty=zrodla_grid,
     )
+    # klucze księgi do kontroli „typ bez rekordu” niżej liczymy TERAZ i kopię
+    # zwalniamy (pamięć, 28.11) – nic jej po drodze nie zmienia (scalenie
+    # tylko czyta, `_migruj_log` daje nowy słownik z tymi samymi rekordami)
+    _w_ksiedze = ({rozliczanie._klucz(r) for r in (log_do_siatki or {}).values()}
+                  if _ok_log else set())
+    log_do_siatki = None
+    diagnostyka.oddaj_pamiec()
     # ⚑ WZNOWIONY TYP ZAWODNIKA SPOZA OGŁOSZONEGO SKŁADU schodzi ze strony
     # (2026-10-05) — ta sama zasada co przy kartach (`poza_ogloszonym`).
     # Rekord zostaje w księdze i rozliczy się według reguły bukmachera.
@@ -12330,7 +12365,10 @@ def _main_impl(tryb=None):
         # wyższych kursach 53,0% wobec 57,1% — więcej „za” nie znaczyło
         # lepiej. Argumenty przeciw dalej działają jako weto (h2h_nie −8 pp,
         # rywal_slaby −4 pp), kolejność wraca do szansy / mocy.
-        if uczony.polka_dla(b.get("kurs"), b.get("podmiot_typ")) == "wysoka_szansa":
+        # zawodnicy z zejścia 1,45–1,80 (28.11) jak dotąd, gdy stali formalnie
+        # na wysokiej szansie: szansa z ceną (symulacja 62,0% vs moc 60,1%)
+        if (uczony.polka_dla(b.get("kurs"), b.get("podmiot_typ")) == "wysoka_szansa"
+                or zejscie_zawodnika(b)):
             return (szansa_z_ceną(b), ma_rachunek)
         return (moc_listy(b, _kandydatow_w_meczu.get(b.get("mecz_id"), 0)),
                 ma_rachunek)
@@ -12538,6 +12576,9 @@ def _main_impl(tryb=None):
                       f"{k} w={v['w']:.2f} (n={v['n']}, ROI {v['roi']:+.0%})"
                       for k, v in sorted(_wagi.items(), key=lambda kv: -kv[1]["n"])
                   ))
+    # ostatnie użycie tej kopii księgi (pamięć, 28.11)
+    _log_przewagi = None
+    diagnostyka.oddaj_pamiec()
     if _pasma:
         print("Przewaga wg pasma ceny: " + ", ".join(
             f"{k} {v['przewaga']:+.4f} (weszło {100*v['hit']:.0f}%, n={v['n']})"
@@ -13378,7 +13419,7 @@ def _main_impl(tryb=None):
     # je z ceną zamrożoną przy publikacji — tylko przy UDANYM odczycie księgi,
     # bo przy padniętym każdy typ wyglądałby na brakujący.
     if _ok_log:
-        _w_ksiedze = {rozliczanie._klucz(r) for r in (log_do_siatki or {}).values()}
+        # `_w_ksiedze` policzone zaraz po scaleniu publikacji (pamięć, 28.11)
         _surowe = {_klucz_publikacji(b): b for b in value_bets_pub}
         _bez_rekordu = [
             _surowe.get(_klucz_publikacji(b), b) for b in lista_pub

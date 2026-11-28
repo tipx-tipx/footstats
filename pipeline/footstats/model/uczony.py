@@ -1413,8 +1413,31 @@ LOGIKA_ZAWODNIKOW = {"kurs_max": 1.45, "p_min": 0.75, "min_minut": 80.0,
 #   bez limitu     65,7%  n=647  (I/II poł. 64,2/67,0); cena uczciwa ~57%
 #   KONTROLA: rynek nie bije + model ≥ kurs 57,6%
 # Zawodnicy w tym paśmie: najlepsza reguła 50% przy cenie 58% — bez zejścia.
-ZEJSCIE_WYZSZYCH_KURSOW = {"druzyna": {"kurs_min": 1.45, "kurs_max": 1.80,
-                                       "limit_dobowy": 6}}
+#
+# ⚑⚑ ZEJŚCIE TAKŻE U ZAWODNIKÓW (2026-11-28, właściciel: „możemy je wprowadzić,
+# ale nie możemy zlikwidować wyższych kursów… jak największa trafialność, bez
+# redukcji typów”). Zawodnik 1,45–1,80 formalnie stał na wysokiej szansie
+# (1,20–1,80), ale próg jakości (cena ≥ 0,75 → kurs ≲ 1,33) i logika typera
+# (kurs < 1,45) zostawiały to pasmo puste – na stronie nie było go wcale.
+# Teraz wchodzi na „wyższe kursy” z OSOBNYM limitem 8, bez warunku „rynek bije
+# cenę” (u zawodników nie działał: 06.10 50% przy cenie 58%), za to tymi samymi
+# bramami co 1,80–2,20: okno zgody, skład, weto argumentu przeciw, bilans opisu.
+# W liście idzie PO wszystkich innych typach (`wybierz_liste_publikowana`),
+# więc nie zabiera miejsca żadnej półce ani zawodnikowi z innym typem.
+# Symulacja na księdze 26.10–28.11 (kandydaci po oknie zgody, 33 doby, doba
+# 6:00–6:00, 1 typ na zawodnika, 3 na mecz, kolejność szansa z ceną):
+#   najlepsi z doby, limit 8   62,0%  6,9/d  (połowy 64 / 60), cena 65%
+#   „kto pierwszy”, limit 8    60,1%  6,9/d  (realistycznie: miejsca zajmują
+#                                              typy z wcześniejszych cykli)
+#   + model ≥ 0,60 / + rdzeń    60,7% / 60,9% przy 6,4 / 4,9 na dobę – bez zysku
+#   dla porównania 1,80–2,20 na stronie od 29.10: 22/58 = 38%
+# Walk-forward 02–29.11 (top-8/d): po cenie 51,9%, po modelu 55,8% – pasmo
+# trafia ~55–62% zależnie od bram, 1,80–2,20 ~38–44%.
+ZEJSCIE_WYZSZYCH_KURSOW = {
+    "druzyna": {"kurs_min": 1.45, "kurs_max": 1.80, "limit_dobowy": 6},
+    "zawodnik": {"kurs_min": 1.45, "kurs_max": 1.80, "limit_dobowy": 8,
+                 "rynek_bije_cene": False},
+}
 
 
 def limit_polki(polka: str | None, podmiot_typ: str | None) -> int | None:
@@ -1425,7 +1448,8 @@ def limit_polki(polka: str | None, podmiot_typ: str | None) -> int | None:
         polka, POLKI[polka]["limit_dobowy"]))
 
 # Sufit pewniaków PER STRUMIEŃ (patrz nota wyżej). Brak wpisu = widełki półki.
-KURS_MAX_PEWNIAKA = {"druzyna": 1.45}
+# zawodnicy 1,45–1,80 schodzą na „wyższe kursy” (ZEJSCIE_WYZSZYCH_KURSOW, 28.11)
+KURS_MAX_PEWNIAKA = {"druzyna": 1.45, "zawodnik": 1.45}
 
 
 # ⚑ SUFIT KURSU PER STRUMIEŃ — wytyczna właściciela 2026-08-20.

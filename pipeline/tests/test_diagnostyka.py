@@ -166,3 +166,12 @@ def test_pamiec_poza_linuksem_nic_nie_psuje(monkeypatch, capsys):
     assert "pamiec_etapow" not in r
     assert "feed_trendow" in r["czas_etapow"]
     assert capsys.readouterr().out == ""
+
+
+def test_oddaj_pamiec_nigdy_nie_wybucha():
+    """Wołane w środku cyklu po zwolnieniu kopii księgi – na Windowsie (brak
+    glibc) i na Linuksie ma przejść bez wyjątku i bez zmiany rentgenu."""
+    diagnostyka.reset()
+    diagnostyka.oddaj_pamiec()
+    diagnostyka.oddaj_pamiec()
+    assert diagnostyka.rentgen() == {}
