@@ -8,6 +8,7 @@
  * wycinać na serwerze, `okrojDlaKlienta`).
  */
 
+import { GODZ_FMT, dzienTs } from "./formatCzasu";
 import { zrodlo } from "./zrodlo";
 
 export type Status = "ok" | "uwaga" | "zle";
@@ -67,10 +68,12 @@ const NAZWY_SPRAWDZEN: Record<string, string> = {
   transfer_supabase: "Transfer z bazy w normie",
 };
 
-const godz = (ts: number) => new Date((ts + 2 * 3600) * 1000).toISOString().slice(11, 16);
+// czas polski z formatCzasu (Europe/Warsaw) – 28.11: sztywne „UTC + 2 h” po
+// zmianie czasu 25.10 pokazywało „ostatni cykl o 14:44” o 14:03
+const godz = (ts: number) => GODZ_FMT.format(new Date(ts * 1000));
 const data = (ts: number) => {
-  const d = new Date((ts + 2 * 3600) * 1000);
-  return `${d.getUTCDate()}.${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  const [, m, d] = dzienTs(ts).split("-");
+  return `${Number(d)}.${m}`;
 };
 
 export function przygotujKontrole() {

@@ -4,6 +4,7 @@
  * (wszystkie dni od startu, także słabe) i to, co czeka za hasłem.
  */
 
+import { GODZ_FMT, dzienTs } from "./formatCzasu";
 import { przygotujSkutecznosc } from "./skutecznosc";
 import { przygotujStrony } from "./strony";
 
@@ -24,12 +25,12 @@ export function przygotujSystemowe() {
 
   // najbliższy dzień z typami: ile typów, ile meczów, kiedy pierwszy, półki
   const karty = [...strony.kartyStrony].sort((a, b) => a.ts - b.ts);
-  const dzienPl = (ts: number) => new Date((ts + 2 * 3600) * 1000).toISOString().slice(0, 10);
+  const dzienPl = dzienTs; // czas polski, także zimą (28.11: było sztywne UTC + 2 h)
   const pierwszyDzien = karty.length ? dzienPl(karty[0].ts) : null;
   const naDzien = karty.filter((k) => pierwszyDzien && dzienPl(k.ts) === pierwszyDzien);
   const polki: Record<string, number> = {};
   for (const k of naDzien) polki[k.polka] = (polki[k.polka] ?? 0) + 1;
-  const godz = naDzien.length ? new Date((naDzien[0].ts + 2 * 3600) * 1000).toISOString().slice(11, 16) : null;
+  const godz = naDzien.length ? GODZ_FMT.format(new Date(naDzien[0].ts * 1000)) : null;
   const wczoraj = dni.at(-1) ?? null;
 
   // 404 „mecz się skończył”: prawdziwy rozliczony mecz z migawki – ten
