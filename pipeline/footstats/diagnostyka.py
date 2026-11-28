@@ -112,6 +112,9 @@ def pamiec() -> dict | None:
             for wiersz in f:
                 if wiersz.startswith("VmRSS:"):
                     out["rss"] = int(round(int(wiersz.split()[1]) / 1024.0))
+                    # ru_maxrss jądro aktualizuje z opóźnieniem – szczyt bywał
+                    # o 1 MB niższy od bieżącej (test w Actions 28.11: 163 < 164)
+                    out["szczyt"] = max(out["szczyt"], out["rss"])
                     break
         info: dict[str, int] = {}
         with open("/proc/meminfo", encoding="ascii", errors="replace") as f:
