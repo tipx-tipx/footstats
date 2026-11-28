@@ -218,6 +218,36 @@ def test_priorytet_skladu_szczeble():
     assert B.priorytet_skladu({"podmiot_typ": "druzyna"}) == 3
 
 
+def test_priorytet_skladu_z_pewnoscia_startu():
+    """28.11: bez ogłoszonego XI szczebel daje pewność startu (`p_start.s`),
+    nie „przewidywany > grał w ostatnim”; ogłoszony XI dalej na górze, brak
+    stempla – dawne szczeble."""
+    ps = lambda s: {"s": s, "60": s, "v": "test"}
+    assert B.priorytet_skladu(_zaw(1, xi_sygnal="official", p_start=ps(0.30))) == 3
+    assert B.priorytet_skladu(_zaw(1, xi_sygnal="predicted", p_start=ps(0.40))) == 0
+    assert B.priorytet_skladu(_zaw(1, gral_w_ostatnim=True, p_start=ps(0.90))) == 2
+    assert B.priorytet_skladu(_zaw(1, p_start=ps(0.85))) == 2
+    assert B.priorytet_skladu(_zaw(1, p_start=ps(0.70))) == 1
+    assert B.priorytet_skladu(_zaw(1, p_start=ps(0.69))) == 0
+    assert B.priorytet_skladu(_zaw(1, xi_sygnal="predicted", p_start={"s": None})) == 2
+
+
+def test_pewnosc_startu_ustawia_kolejnosc_bez_odrzucania():
+    """Miejsc mniej niż kandydatów (3 na mecz): wchodzi ogłoszony XI, potem
+    najpewniejsi startu – przewidywany z niską pewnością ustępuje. Nikt nie
+    dostaje innego powodu niż limit."""
+    ps = lambda s: {"s": s, "60": s, "v": "test"}
+    kand = [
+        _zaw(1, p=0.95, podmiot="A", xi_sygnal="predicted", p_start=ps(0.45)),
+        _zaw(1, p=0.90, podmiot="B", gral_w_ostatnim=True, p_start=ps(0.92)),
+        _zaw(1, p=0.60, podmiot="C", xi_sygnal="official", p_start=ps(0.50)),
+        _zaw(1, p=0.70, podmiot="D", gral_w_ostatnim=True, p_start=ps(0.75)),
+    ]
+    lista, zdjete, _ = B.wybierz_liste_publikowana(kand, _klucz)
+    assert [b["podmiot"] for b in lista] == ["C", "B", "D"]
+    assert zdjete == {B._klucz_publikacji(kand[0]): "poza_lista_dnia"}
+
+
 def test_sklad_przed_sila_przy_wejsciu_na_liste():
     """Silniejszy typ bez sygnału ustępuje słabszemu z ogłoszonym XI, gdy
     miejsc jest mniej niż kandydatów (limit na mecz = 3, wszyscy z meczu 1)."""

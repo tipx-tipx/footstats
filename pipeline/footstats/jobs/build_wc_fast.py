@@ -2099,9 +2099,30 @@ def priorytet_skladu(b: dict) -> int:
     xi = b.get("xi_sygnal")
     if xi == "official":
         return 3
+    # ⚑ PEWNOŚĆ STARTU ZAMIAST „PRZEWIDYWANY > GRAŁ W OSTATNIM” (2026-11-28,
+    # właściciel: „dawaj”). Bez ogłoszonego XI (34 tys. kandydatów od 18.10,
+    # zwrot „nie zagrał” 21,9%) model `sklad.stempel` rozróżnia, kto zagra,
+    # lepiej niż dotychczasowe szczeble: AUC 0,63 wobec 0,46 – przewidywany
+    # skład kończył się zwrotem CZĘŚCIEJ niż „grał w ostatnim”. Zwrot wg
+    # pewności: ≥ 0,85 → 9–18%, 0,70–0,85 → 17–30%, < 0,70 → 27–42%.
+    # Trafność rozegranych od pewności nie zależy – to mniej zwrotów, nie
+    # więcej trafień. Kolejność, nie brama: żaden typ przez to nie odpada.
+    ps = (b.get("p_start") or {}).get("s") if isinstance(b.get("p_start"), dict) else None
+    if ps is not None:
+        try:
+            ps = float(ps)
+        except (TypeError, ValueError):
+            ps = None
+    if ps is not None:
+        return 2 if ps >= PEWNOSC_STARTU_SZCZEBLE[0] else 1 if ps >= PEWNOSC_STARTU_SZCZEBLE[1] else 0
+    # brak stempla (≈1% kandydatów) – dawne szczeble
     if xi == "predicted":
         return 2
     return 1 if b.get("gral_w_ostatnim") else 0
+
+
+# progi szczebli pewności startu w `priorytet_skladu` (28.11)
+PEWNOSC_STARTU_SZCZEBLE = (0.85, 0.70)
 
 
 def wybierz_liste_publikowana(
@@ -12394,6 +12415,60 @@ def _main_impl(tryb=None):
     # na półkę wysokiej szansy (patrz `uczony.DRUGA_SCIEZKA_POLKI`)
     _bijace_cene = frozenset(k for k, v in (_przewaga or {}).items()
                              if (v.get("przewaga") or 0) > 0)
+    # ⚑ PEWNOŚĆ STARTU (2026-10-18 w cieniu, model/sklad.py; od 2026-11-28
+    # układa kolejność zawodników bez ogłoszonego XI – `priorytet_skladu`) —
+    # liczona raz na (mecz, zawodnik) z kalendarza drużyny, występów i źródeł
+    # składu cyklu. Stoi PRZED wyborem listy; stempel do księgi niżej
+    # (`_stempel_kalendarza`) bierze wynik z tej samej pamięci podręcznej.
+    _trend_zaw_kal: dict = {}
+    for t in trends:
+        _trend_zaw_kal.setdefault((int(getattr(t, "event_id", 0) or 0), t.player_id), t)
+    _pstart_cache: dict = {}
+    _ko_meczu_kal = {int(e["id"]): int(e.get("timeStartTimestamp") or 0)
+                     for e in events if e.get("id")}
+    _liga_meczu_ps = {
+        int(e["id"]): int(e.get("uniqueTournamentId")
+                          or (e.get("tournament") or {}).get("uniqueTournamentId") or 0)
+        for e in events if e.get("id")}
+
+    def _pewnosc_startu(mid: int, pid) -> dict | None:
+        kk = (mid, pid)
+        if kk in _pstart_cache:
+            return _pstart_cache[kk]
+        out = None
+        tr_k = _trend_zaw_kal.get(kk)
+        if tr_k is not None and _indeks_arg is not None and getattr(tr_k, "team_id", None):
+            ko_k = _ko_meczu_kal.get(mid, 0)
+            if ko_k:
+                wyst = [(int(ts), float(mi or 0), bool(st))
+                        for ts, mi, st in zip(tr_k.timestamps or [], tr_k.minutes or [],
+                                              tr_k.started or [])]
+                sh_k = (bool(tr_k.in_predicted_lineup)
+                        if predicted_available.get(mid) else None)
+                rs_k = rotowire.predicted_status(roto, tr_k.team_name, tr_k.player_name)
+                out = sklad.stempel(_indeks_arg.przed(int(tr_k.team_id), ko_k),
+                                    wyst, _liga_meczu_ps.get(mid) or None, sh_k, rs_k)
+        _pstart_cache[kk] = out
+        return out
+
+    _ps_licz = Counter()
+    for _b in do_pokazania:
+        if _b.get("podmiot_typ") != "zawodnik" or _b.get("sugestia"):
+            continue
+        try:
+            _ps = _pewnosc_startu(_int_lub_zero(_b.get("mecz_id")), _b.get("podmiot_id"))
+        except Exception as e:                                  # noqa: BLE001
+            diagnostyka.cichy("cykl", "pewnosc_startu_lista", e)
+            _ps = None
+        if _ps:
+            _b["p_start"] = _ps
+        if _b.get("xi_sygnal") != "official":
+            _ps_licz[priorytet_skladu(_b)] += 1
+    if _ps_licz:
+        print("Zawodnicy bez ogłoszonego XI wg pewności startu (kolejność listy): "
+              f"≥ {PEWNOSC_STARTU_SZCZEBLE[0]} {_ps_licz[2]}, "
+              f"{PEWNOSC_STARTU_SZCZEBLE[1]}–{PEWNOSC_STARTU_SZCZEBLE[0]} {_ps_licz[1]}, "
+              f"niżej {_ps_licz[0]}")
     lista_pub, _zdjete_selekcja, _z_dnia = wybierz_liste_publikowana(
         do_pokazania, _klucz_listy, _ukryte, zamkniete=_zamkniete,
         dolozone=_dolozone_po_domknieciu, bijace_cene=_bijace_cene,
@@ -13240,34 +13315,9 @@ def _main_impl(tryb=None):
     _druzyna_zaw_kal = {(int(getattr(t, "event_id", 0) or 0), t.player_id): t.team_id
                         for t in trends if getattr(t, "team_id", None)}
     _ile_kal = Counter()
-    # ⚑ PEWNOŚĆ STARTU W CIENIU (2026-10-18, model/sklad.py) — liczona raz na
-    # (mecz, zawodnik) z kalendarza drużyny, występów i źródeł składu cyklu
-    _trend_zaw_kal: dict = {}
-    for t in trends:
-        _trend_zaw_kal.setdefault((int(getattr(t, "event_id", 0) or 0), t.player_id), t)
-    _pstart_cache: dict = {}
-    _ko_meczu_kal = {int(e["id"]): int(e.get("timeStartTimestamp") or 0)
-                     for e in events if e.get("id")}
-
-    def _pewnosc_startu(mid: int, pid) -> dict | None:
-        kk = (mid, pid)
-        if kk in _pstart_cache:
-            return _pstart_cache[kk]
-        out = None
-        tr_k = _trend_zaw_kal.get(kk)
-        if tr_k is not None and _indeks_arg is not None and getattr(tr_k, "team_id", None):
-            ko_k = _ko_meczu_kal.get(mid, 0)
-            if ko_k:
-                wyst = [(int(ts), float(mi or 0), bool(st))
-                        for ts, mi, st in zip(tr_k.timestamps or [], tr_k.minutes or [],
-                                              tr_k.started or [])]
-                sh_k = (bool(tr_k.in_predicted_lineup)
-                        if predicted_available.get(mid) else None)
-                rs_k = rotowire.predicted_status(roto, tr_k.team_name, tr_k.player_name)
-                out = sklad.stempel(_indeks_arg.przed(int(tr_k.team_id), ko_k),
-                                    wyst, _liga_meczu_kal.get(mid) or None, sh_k, rs_k)
-        _pstart_cache[kk] = out
-        return out
+    # pewność startu (`_pewnosc_startu`) liczona jest PRZED wyborem listy
+    # (28.11 – kolejność zawodników bez ogłoszonego XI, `priorytet_skladu`);
+    # tu tylko stempel do księgi z tej samej pamięci podręcznej
 
     _krycie_cache: dict = {}
 
