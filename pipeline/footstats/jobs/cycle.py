@@ -140,11 +140,20 @@ def main():
             build_demo.main()
         t_model = time.monotonic() - t0
         print(f"[stoper] model policzony po {t_model / 60:.1f} min", flush=True)
+        # pamięć przed i po wysyłce (28.11, pomiar – diagnostyka.pamiec): meta
+        # powstaje przed wysyłką, więc szczyt z samej wysyłki widać tylko w logu
+        from .. import diagnostyka as _diag
+        _opis = _diag.opis_pamieci("przed wysyłką do Supabase")
+        if _opis:
+            print(_opis, flush=True)
         # wypchnij wyniki do Supabase (jeśli skonfigurowane) — aplikacja na Vercel je czyta
         from . import push_supabase
         wypchniete = push_supabase.push()
         print(f"[stoper] wysyłka do Supabase: {(time.monotonic() - t0 - t_model) / 60:.1f} min "
               f"| CAŁY CYKL {(time.monotonic() - t0) / 60:.1f} min", flush=True)
+        _opis = _diag.opis_pamieci("po wysyłce do Supabase")
+        if _opis:
+            print(_opis, flush=True)
         # push() zwraca False też gdy Supabase NIE jest skonfigurowany (lokalny
         # run bez sekretów) — to nie błąd. Ale gdy sekrety SĄ ustawione (GitHub
         # Actions), False = realny błąd (HTTP/brak danych) i dane NIE trafiły do

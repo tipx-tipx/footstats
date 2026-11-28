@@ -90,3 +90,79 @@ def test_reset_czysci_takze_rentgen():
     diagnostyka.zapisz_rentgen("drabinki_lejek", {"par": 1})
     diagnostyka.reset()
     assert diagnostyka.rentgen() == {}
+
+
+# ---------------------------------------------------------------- pamięć ----
+import sys
+
+import pytest
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="pomiar tylko na Linuksie (Actions)")
+def test_pamiec_etapow_trafia_do_rentgenu_i_logu(capsys):
+    """⚑ 2026-11-28: cykle padają z „runner lost communication” bez logu –
+    pamięć przy każdym znaczniku etapu ma być w meta (przeżyje padnięcie
+    następnego cyklu) i w logu, w MB, z szczytem nie mniejszym niż bieżąca."""
+    diagnostyka.reset()
+    diagnostyka.etap("start")
+    diagnostyka.etap("feed_trendow")
+    pm = diagnostyka.rentgen()["pamiec_etapow"]["feed_trendow"]
+    assert pm["szczyt"] > 0 and pm["rss"] > 0 and pm["wolne"] > 0
+    assert pm["szczyt"] >= pm["rss"]
+    assert "[pamięć] po etapie feed_trendow: proces" in capsys.readouterr().out
+    # pierwszy znacznik nie zamyka żadnego etapu – nie ma czego mierzyć
+    assert "start" not in diagnostyka.rentgen()["pamiec_etapow"]
+
+
+def test_pamiec_czyta_proc_jak_na_linuksie(monkeypatch, capsys):
+    """Parsowanie /proc sprawdzalne także lokalnie: podstawiony `resource`
+    (ru_maxrss w KB, jak na Linuksie) i treść /proc/self/status, /proc/meminfo."""
+    import builtins
+    import io
+    import types
+
+    falszywy = types.SimpleNamespace(
+        RUSAGE_SELF=0, getrusage=lambda _kto: types.SimpleNamespace(ru_maxrss=12_582_912))
+    monkeypatch.setitem(sys.modules, "resource", falszywy)
+    pliki = {
+        "/proc/self/status": "Name:\tpython\nVmPeak:\t13000000 kB\nVmRSS:\t 9437184 kB\n",
+        "/proc/meminfo": ("MemTotal:       16384000 kB\nMemFree:  100 kB\n"
+                          "MemAvailable:    2097152 kB\nSwapTotal:       4194304 kB\n"
+                          "SwapFree:        3145728 kB\nHugePages_Total:       0\n"),
+    }
+    prawdziwy = builtins.open
+    monkeypatch.setattr(builtins, "open", lambda p, *a, **k: io.StringIO(pliki[p])
+                        if p in pliki else prawdziwy(p, *a, **k))
+    assert diagnostyka.pamiec() == {"szczyt": 12288, "rss": 9216, "wolne": 2048, "swap": 1024}
+    assert diagnostyka.opis_pamieci("po etapie x") == (
+        "[pamięć] po etapie x: proces 9216 MB, szczyt 12288 MB, "
+        "wolne na maszynie 2048 MB, swap 1024 MB")
+    diagnostyka.reset()
+    diagnostyka.etap("start")
+    diagnostyka.etap("oferta_superbet")
+    assert diagnostyka.rentgen()["pamiec_etapow"]["oferta_superbet"]["szczyt"] == 12288
+    assert "[pamięć] po etapie oferta_superbet" in capsys.readouterr().out
+
+
+def test_pamiec_poza_linuksem_nic_nie_psuje(monkeypatch, capsys):
+    """Lokalnie (Windows) brak modułu `resource`: pomiar milknie, a czas
+    etapów liczy się jak dotąd."""
+    import builtins
+
+    prawdziwy = builtins.__import__
+
+    def bez_resource(name, *a, **k):
+        if name == "resource":
+            raise ImportError("brak na Windowsie")
+        return prawdziwy(name, *a, **k)
+
+    monkeypatch.setattr(builtins, "__import__", bez_resource)
+    diagnostyka.reset()
+    assert diagnostyka.pamiec() is None
+    assert diagnostyka.opis_pamieci("gdziekolwiek") == ""
+    diagnostyka.etap("start")
+    diagnostyka.etap("feed_trendow")
+    r = diagnostyka.rentgen()
+    assert "pamiec_etapow" not in r
+    assert "feed_trendow" in r["czas_etapow"]
+    assert capsys.readouterr().out == ""

@@ -91,12 +91,65 @@ def zapisz_rentgen(nazwa: str, dane: dict) -> None:
 _etap_t: list[float] = []
 
 
+# ⚑ PAMIĘĆ ETAPÓW (2026-11-28, etap 0 – sam pomiar, logika bez zmian). Od 22.11
+# cykle padają z „The hosted runner lost communication with the server” po
+# 74–91 min (12, 22, 24, 25, 26, 27.11), bez logu. Podejrzany brak pamięci
+# runnera (16 GB): typy_log 339 MB, trend_lib 345 MB, players 83 MB i kopie
+# tekstów w `supa._pamiec`. Zanim cokolwiek przytniemy, liczymy: przy każdym
+# znaczniku etapu pamięć procesu teraz (VmRSS), szczyt od startu (ru_maxrss)
+# i pamięć dostępna na całej maszynie (MemAvailable) – w MB, do logu i do meta.
+# Tylko Linux (Actions); lokalnie na Windowsie zwraca None i nic nie pisze.
+def pamiec() -> dict | None:
+    """{"rss", "szczyt", "wolne", "swap"} w MB albo None poza Linuksem."""
+    try:
+        import resource
+        szczyt = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0  # KB na Linuksie
+    except Exception:  # noqa: BLE001 – brak modułu (Windows) albo błąd systemu
+        return None
+    out = {"szczyt": int(round(szczyt))}
+    try:
+        with open("/proc/self/status", encoding="ascii", errors="replace") as f:
+            for wiersz in f:
+                if wiersz.startswith("VmRSS:"):
+                    out["rss"] = int(round(int(wiersz.split()[1]) / 1024.0))
+                    break
+        info: dict[str, int] = {}
+        with open("/proc/meminfo", encoding="ascii", errors="replace") as f:
+            for wiersz in f:
+                czesci = wiersz.split()
+                if len(czesci) >= 2 and czesci[1].isdigit():
+                    info[czesci[0].rstrip(":")] = int(czesci[1])
+        if "MemAvailable" in info:
+            out["wolne"] = int(round(info["MemAvailable"] / 1024.0))
+        if info.get("SwapTotal"):
+            out["swap"] = int(round((info["SwapTotal"] - info.get("SwapFree", 0)) / 1024.0))
+    except Exception:  # noqa: BLE001 – pomiar nie ma prawa wywalić cyklu
+        pass
+    return out
+
+
+def opis_pamieci(gdzie: str) -> str:
+    """Jedna linia do logu („[pamięć] …”) albo "" poza Linuksem."""
+    pm = pamiec()
+    if not pm:
+        return ""
+    czesci = [f"proces {pm['rss']} MB" if "rss" in pm else None,
+              f"szczyt {pm['szczyt']} MB",
+              f"wolne na maszynie {pm['wolne']} MB" if "wolne" in pm else None,
+              f"swap {pm['swap']} MB" if "swap" in pm else None]
+    return f"[pamięć] {gdzie}: " + ", ".join(c for c in czesci if c)
+
+
 def etap(nazwa: str) -> None:
     import time as _t
     teraz = _t.monotonic()
     if _etap_t:
         cz = _rentgen.setdefault("czas_etapow", {})
         cz[nazwa] = round(cz.get(nazwa, 0.0) + teraz - _etap_t[0], 1)
+        pm = pamiec()
+        if pm:
+            _rentgen.setdefault("pamiec_etapow", {})[nazwa] = pm
+            print(opis_pamieci(f"po etapie {nazwa}"), flush=True)
     _etap_t[:] = [teraz]
 
 
