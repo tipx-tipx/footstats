@@ -29,6 +29,10 @@ from .rotowire import _norm
 
 BASE = "https://webws.365scores.com/web"
 Q = "appTypeId=5&langId=1&timezoneName=Europe/Warsaw&userCountryId=1"
+# ⚑ ZWYKŁE ZAPYTANIA Z WŁASNYM NAGŁÓWKIEM (03.12): bez podszywania się pod
+# przeglądarkę (`impersonate`) – 365scores odpowiada tak samo (sprawdzone na
+# ~1000 zapytań 03.12), a od 03.12 to nasze główne źródło meczów (`s365`)
+HEADERS = {"Accept": "application/json", "User-Agent": "footstats-pipeline/1.0"}
 
 # linia pola karnego: 16.5 m z ~105 m boiska => ~84% (karny side~88.5 potwierdza skalę)
 BOX_SIDE_THRESHOLD = 84.0
@@ -128,7 +132,7 @@ def _get(url: str, timeout: int = 25, retries: int = 2) -> dict:
     last = None
     for attempt in range(retries):
         try:
-            r = requests.get(url, impersonate="chrome124", timeout=timeout)
+            r = requests.get(url, headers=HEADERS, timeout=timeout)
             r.raise_for_status()
             return r.json()
         except Exception as e:

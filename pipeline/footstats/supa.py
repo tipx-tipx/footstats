@@ -314,6 +314,9 @@ MAGAZYN: dict[str, str] = {
     # pamięć szczegółów przed meczem FotMob (etap 7, `wlasny_statshub`) –
     # składy, niedostępni, sędzia; pisze tylko cykl przy publikacji
     "fm_przed_meczem": "repo",
+    # most numerów 365scores → FotMob (03.12, `sources/s365.py`) – drużyny,
+    # rozgrywki, zawodnicy, sędziowie; piszą cykl, rozliczanie i baza meczów
+    "s365_most": "repo",
 }
 
 # nazwa backendu -> obiekt z `pobierz(key) -> (payload, ok)` i

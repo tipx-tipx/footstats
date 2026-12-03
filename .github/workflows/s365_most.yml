@@ -1,0 +1,57 @@
+name: FootStats — most numerów 365scores → FotMob (ręcznie)
+
+# PRZEJŚCIE Z FOTMOB NA 365SCORES (03.12.2026). FotMob od 01.12 odrzuca
+# zapytania (401). Job łączy drużyny i rozgrywki 365scores z numerami FotMob
+# (cała nasza historia stoi na nich) po meczach obecnych w obu źródłach:
+# terminarze 365 z okna (jedno zapytanie na dzień) kontra baza FotMob.
+# Pisze tylko `s365_most`; istniejących par nie zmienia.
+
+on:
+  workflow_dispatch:
+    inputs:
+      od:
+        description: "Pierwszy dzień terminarzy 365 (RRRR-MM-DD)"
+        required: false
+        default: "2026-11-01"
+      do:
+        description: "Ostatni dzień (RRRR-MM-DD)"
+        required: false
+        default: "2026-12-01"
+
+permissions:
+  contents: read
+
+# ta sama grupa co fm_baza.yml – oba piszą `s365_most`
+concurrency:
+  group: footstats-fm
+  cancel-in-progress: false
+
+jobs:
+  most:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pipeline/requirements.txt
+
+      - name: Instalacja zależności
+        working-directory: pipeline
+        run: pip install -r requirements.txt
+
+      - name: Zbuduj most 365scores → FotMob
+        working-directory: pipeline
+        env:
+          PYTHONIOENCODING: utf-8
+          PYTHONUTF8: "1"
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          STAN_REPO: ${{ vars.STAN_REPO }}
+          STAN_TOKEN: ${{ secrets.STAN_TOKEN }}
+          OD: ${{ github.event.inputs.od || '2026-11-01' }}
+          DO: ${{ github.event.inputs.do || '2026-12-01' }}
+        run: python -m footstats.jobs.s365_most --od "$OD" --do "$DO"

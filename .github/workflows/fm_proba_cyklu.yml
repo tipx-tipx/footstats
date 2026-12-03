@@ -9,7 +9,12 @@ name: FootStats — cykl próbny FotMob (ręcznie)
 # + baza FotMob, terminarz i składy z FotMob. Zrzuty jako artefakt joba.
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      dostawca:
+        description: "Surowe mecze: 365 (365scores) albo fotmob"
+        required: false
+        default: "365"
 
 permissions:
   contents: read
@@ -41,6 +46,7 @@ jobs:
           PYTHONIOENCODING: utf-8
           PYTHONUTF8: "1"
           ZRODLO_STATYSTYK: fotmob
+          DOSTAWCA_MECZOW: ${{ github.event.inputs.dostawca || '365' }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           # magazyn stanu pipeline'u (prywatne repo) — bez tego job PADNIE

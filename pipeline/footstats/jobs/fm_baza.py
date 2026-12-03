@@ -16,6 +16,13 @@ startu i tylko z ligi, która w bazie MA mecze ze statystykami. W próbie
 brak to brak źródła, nie opóźnienie, i ponowne pytanie to czysty ruch.
 
 Nic w cyklu jeszcze tego nie czyta – job nie dotyka strony ani księgi.
+
+⚑ OD 03.12 SUROWE MECZE MOGĄ IŚĆ Z 365scores (`DOSTAWCA_MECZOW=365`,
+`sources/dostawca.py`): FotMob od 01.12 odrzuca zapytania. Ten sam rekord,
+numery w przestrzeni FotMob przez most `s365_most` (kadry drużyn z bazy
+ostatnich miesięcy – stąd odczyt dodatkowych miesięcy tylko do mostu).
+Mecz 365 to 3 zapytania (mecz + statystyki całości i 1. połowy), więc
+limit meczów w przebiegu liczy się z limitu zapytań dostawcy.
 """
 from __future__ import annotations
 
@@ -27,7 +34,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from .. import baza_meczow
 from .. import tozsamosc as T
-from ..sources import fotmob
+from ..sources import dostawca
 from .fm_tozsamosc import _czytaj
 
 DNI_DOPELNIENIA = 2
@@ -48,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--mecze", type=int, default=560, help="limit szczegółów meczów w przebiegu")
     a = ap.parse_args(argv)
     t0 = time.time()
+    fotmob = dostawca.modul()
     dzis = datetime.now(timezone.utc).date()
     od = date.fromisoformat(a.od) if a.od else dzis - timedelta(days=a.dni)
 
@@ -68,7 +76,20 @@ def main(argv: list[str] | None = None) -> int:
     zaw = T.zawodnicy_z_trend_lib(trend_lib)
     del trend_lib
     kad, idx = T.kadry(zaw), T.indeks_nazw(zaw)
-    print(f"Baza FotMob: okno {od} – {dzis}, w bazie {len(baza)} meczów z {miesiace}")
+    print(f"Baza FotMob: okno {od} – {dzis}, w bazie {len(baza)} meczów z {miesiace}; "
+          f"dostawca {dostawca.nazwa()}")
+    if hasattr(fotmob, "wczytaj_most"):
+        if not fotmob.wczytaj_most() or not fotmob.most().druzyny:
+            print(f"Baza FotMob: most '{fotmob.KLUCZ_MOSTU}' nieczytelny albo pusty – koniec bez zapisu")
+            return 1
+        # kadry FotMob do łączenia zawodników: też 3 miesiące przed oknem
+        dodatkowe = [k for k in _miesiace(od - timedelta(days=92), od) if k not in miesiace]
+        stare, nieprzecz_st = baza_meczow.wczytaj(dodatkowe)
+        if nieprzecz_st:
+            print(f"Baza FotMob: odczyt {nieprzecz_st} (kadry do mostu) padł – koniec bez zapisu")
+            return 1
+        fotmob.most().przygotuj({**stare, **baza})
+        del stare
 
     mecze_fm, odmowa = [], None
     d = od
@@ -106,7 +127,8 @@ def main(argv: list[str] | None = None) -> int:
             kand.append(m)
             zakres["dopelnienie"] += 1
     kand.sort(key=lambda m: m["start_ts"])
-    budzet = max(0, min(a.mecze, fotmob.LIMIT_ZAPYTAN - fotmob.statystyki()["zapytania"] - 5))
+    budzet = max(0, min(a.mecze, (fotmob.LIMIT_ZAPYTAN - fotmob.statystyki()["zapytania"] - 5)
+                        // dostawca.zapytan_na_mecz()))
     rekordy, licz, bledy, jakosc = [], Counter(), Counter(), Counter()
     for m in kand[:budzet]:
         try:
@@ -148,10 +170,14 @@ def main(argv: list[str] | None = None) -> int:
         zmienione = baza_meczow.dopisz(baza, rekordy)
         wynik = baza_meczow.zapisz(baza, zmienione, nieprzecz)
     zapis_mapy = T.zapisz(t)
+    zapis_mostu = fotmob.zapisz_most() if hasattr(fotmob, "zapisz_most") else None
     st = fotmob.statystyki()
-    print(f"Baza FotMob: zapis bazy {wynik}, mapy {'OK' if zapis_mapy else 'PADŁ'}; w bazie {len(baza)} meczów; "
-          f"FotMob zapytania {st['zapytania']}, odmowa {st['odmowa']}; {time.time() - t0:.0f} s")
-    return 0 if zapis_mapy and all(wynik.values()) and not odmowa else 1
+    print(f"Baza FotMob: zapis bazy {wynik}, mapy {'OK' if zapis_mapy else 'PADŁ'}"
+          f"{'' if zapis_mostu is None else f', mostu 365 {zapis_mostu}'}; w bazie {len(baza)} meczów; "
+          f"{dostawca.nazwa()} zapytania {st['zapytania']}, odmowa {st['odmowa']}; {time.time() - t0:.0f} s")
+    if hasattr(fotmob, "most"):
+        print(f"Baza FotMob: most 365 – {dict(fotmob.most().licz)}")
+    return 0 if zapis_mapy and all(wynik.values()) and not odmowa and zapis_mostu is not False else 1
 
 
 if __name__ == "__main__":

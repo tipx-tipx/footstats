@@ -721,7 +721,9 @@ def main(publikuj: bool = False) -> bool:
     # w kształcie statshub z banku (do 29.10) i bazy FotMob, terminarz z FotMob
     wlasne = None
     if statshub.ZRODLO_STATYSTYK == "fotmob":
-        from ..sources import fotmob, wlasny_statshub
+        from ..sources import dostawca, wlasny_statshub
+        # surowe mecze: FotMob albo 365scores (od 03.12 – `sources/dostawca.py`)
+        fotmob = dostawca.modul()
         # dociąganie meczów z typami (etap 6) tylko przy publikacji – dry-run
         # nie pisze stanu
         wlasne = wlasny_statshub.zbuduj(
@@ -746,7 +748,11 @@ def main(publikuj: bool = False) -> bool:
         print(f"Własny statshub: przed meczami (priorytet {len(pierwsze)}, w pamięci {n_przed}"
               f"{'' if ok_p else ' – odczyt padł'}) "
               f"{wlasne.przed_meczami(tryb.events, pierwsze=pierwsze, pamiec=pamiec)}; "
-              f"FotMob {fotmob.statystyki()}", flush=True)
+              f"{dostawca.nazwa()} {fotmob.statystyki()}", flush=True)
+        if hasattr(fotmob, "zapisz_most"):
+            # nowe pary zawodników i sędziów ze składów (most 365 → FotMob)
+            print(f"Własny statshub: most 365 – zapis {fotmob.zapisz_most()}, "
+                  f"{dict(fotmob.most().licz)}", flush=True)
         if ok_p:
             ok_z = supa.put_key(wlasny_statshub.KLUCZ_PAMIECI_PRZED_MECZEM, pamiec)
             print(f"Własny statshub: pamięć przed meczem {n_przed} → {len(pamiec)}, zapis "
@@ -761,7 +767,8 @@ def main(publikuj: bool = False) -> bool:
     print(f"[stoper] silnik (typy, kupony, rozliczenia): "
           f"{(time.monotonic() - t1) / 60:.1f} min", flush=True)
     if wlasne is not None:
-        print(f"Własny statshub: liczniki {dict(wlasne.licz)}; FotMob {fotmob.statystyki()}", flush=True)
+        print(f"Własny statshub: liczniki {dict(wlasne.licz)}; {dostawca.nazwa()} {fotmob.statystyki()}",
+              flush=True)
     return True
 
 

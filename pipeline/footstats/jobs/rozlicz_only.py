@@ -56,13 +56,14 @@ def main() -> None:
         # zamiast statshub; mecze z typami dociągamy z FotMob przed rozliczeniem
         wlasne = None
         if statshub.ZRODLO_STATYSTYK == "fotmob":
-            from ..sources import fotmob, wlasny_statshub
+            from ..sources import dostawca, wlasny_statshub
+            fotmob = dostawca.modul()     # FotMob albo 365scores (od 03.12)
             wlasne = wlasny_statshub.zbuduj(dociagnij=wlasny_statshub.DOCIAGNIJ_ROZLICZ)
             statshub.ustaw_wlasne_zrodlo(wlasne)
         wyniki = rozliczanie.rozlicz([], [])
         if wlasne is not None:
             print(f"[{stamp}] Własny statshub: liczniki {dict(wlasne.licz)}; "
-                  f"FotMob {fotmob.statystyki()}", flush=True)
+                  f"{dostawca.nazwa()} {fotmob.statystyki()}", flush=True)
         # TEN SAM KLUCZ PISZE TEŻ DUŻY CYKL — i musi go pisać tak samo.
         # Do 2026-08-01 lekki job wrzucał kupony SUROWO z logu, więc co 20 minut
         # cofał normalizację robioną przez `build_wc_fast`: na produkcji kupon

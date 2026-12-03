@@ -31,7 +31,7 @@ from collections import Counter, defaultdict
 
 from .. import baza_meczow
 from .. import tozsamosc as T
-from . import statshub
+from . import dostawca, statshub
 
 TOL_MECZU_S = 3 * 3600
 
@@ -140,8 +140,15 @@ class Zrodlo:
         self._mecze_druz_fm[a].append(eid)
         if r.get("sedzia") and r["sedzia"].get("id"):
             sid = T.zastepczy(int(r["sedzia"]["id"]))
-            if int(r["ts"]) >= int((self._sedziowie.get(sid) or {}).get("ost") or 0):
-                self._sedziowie[sid] = {**r["sedzia"], "ost": int(r["ts"])}
+            # ⚑ 365scores (od 03.12) nie podaje bilansu sędziego (m, zk, ck, k) –
+            # zapis bez niego NIE kasuje bilansu z FotMob, a starszy zapis tylko
+            # uzupełnia braki (kolejność meczów w bazie jest dowolna)
+            stary = self._sedziowie.get(sid) or {}
+            nowy = {k: v for k, v in r["sedzia"].items() if v is not None}
+            if int(r["ts"]) >= int(stary.get("ost") or 0):
+                self._sedziowie[sid] = {**stary, **nowy, "ost": int(r["ts"])}
+            else:
+                self._sedziowie[sid] = {**nowy, **stary}
         if r.get("zawodnicy"):
             rec_ev = {"events": ev, "homeTeam": dom, "awayTeam": gosc}
             self._mecze_fm_druzyny[h].append(rec_ev)
@@ -476,8 +483,9 @@ class Zrodlo:
         if sedzia.get("id"):
             from .fotmob import _staty_sedziego
             sid = T.zastepczy(int(sedzia["id"]))
-            self._sedziowie[sid] = {"id": sedzia["id"], "nazwa": sedzia.get("text"), **_staty_sedziego(sedzia),
-                                    "ost": (self._sedziowie.get(sid) or {}).get("ost")}
+            stary = self._sedziowie.get(sid) or {}
+            self._sedziowie[sid] = {**stary, "id": sedzia["id"], "nazwa": sedzia.get("text"),
+                                    **_staty_sedziego(sedzia), "ost": stary.get("ost")}
         self._przed_meczem[eid] = {"sedzia": sid, "potwierdzony": potwierdzony}
         self._sklady[eid] = {"home": xi.get(h, []), "away": xi.get(a, []), "confirmed": potwierdzony,
                              "przewidywany": przewidywany, "h": h, "a": a}
@@ -710,9 +718,8 @@ def _rozszerz_4e():
     def _fm_dzien(self, data: str) -> list[dict]:
         """Terminarz FotMob dnia `RRRRMMDD` – raz na proces (pamięć klienta)."""
         if data not in self._dni_fm:
-            from . import fotmob
             try:
-                self._dni_fm[data] = fotmob.mecze_dnia(data)
+                self._dni_fm[data] = dostawca.modul().mecze_dnia(data)
             except Exception as e:                       # noqa: BLE001
                 self._dni_fm[data] = None
                 self.licz["terminarz_blad"] += 1
@@ -721,7 +728,8 @@ def _rozszerz_4e():
                 # mecz znany ze statshub (typ sprzed przełączenia) – ten sam numer,
                 # zanim terminarz nada mu zastępczy (`tozsamosc.dopasuj_mecze_znane`)
                 if getattr(self, "_znane", None):
-                    _n, _l = T.dopasuj_mecze_znane(self.t, self._dni_fm[data], self._znane, self.nazwy)
+                    _n, _l = T.dopasuj_mecze_znane(self.t, self._dni_fm[data], self._znane, self.nazwy,
+                                                   **_dopasuj_365())
                     for k, v in _l.items():
                         self.licz[f"terminarz_znane_{k}"] += v
                 self.dodaj_terminarz(self._dni_fm[data])
@@ -889,7 +897,7 @@ def _przed_meczami(self, events: list[dict], teraz: int | None = None,
     silnik wiedział, po który skład sięgnąć. Odmowa FotMob = koniec pętli,
     cykl liczy dalej bez składów (jak przy statshub bez `predicted-lineup`)."""
     import time
-    from . import fotmob
+    src = dostawca.modul()
     teraz = int(teraz or time.time())
     licz = defaultdict(int)
     pierwsze = pierwsze or set()
@@ -918,8 +926,10 @@ def _przed_meczami(self, events: list[dict], teraz: int | None = None,
             licz["z_pamieci_przeterminowane"] += 1
         else:
             try:
-                dane = przytnij_przed_meczem(fotmob.szczegoly_meczu(m["id"]))
-            except (fotmob.FotmobOdmowa, fotmob.FotmobLimit) as e:
+                # 365scores oddaje od razu przycięty kształt (`s365.przed_meczem`)
+                dane = (src.przed_meczem(m["id"]) if hasattr(src, "przed_meczem")
+                        else przytnij_przed_meczem(src.szczegoly_meczu(m["id"])))
+            except (src.FotmobOdmowa, src.FotmobLimit) as e:
                 licz["odmowa"] += 1
                 self._odmowa_przed_meczem = str(e)
                 odmowa = True
@@ -973,10 +983,63 @@ DOCIAGNIJ_ROZLICZ = 80
 DOCIAGNIJ_CYKL = 40
 
 
-def _numer_fm(t: T.Tozsamosc, eid: int) -> int | None:
+def _numer_fm(t: T.Tozsamosc, eid: int, baza: dict | None = None) -> int | None:
+    """Numer meczu w bazie / u dostawcy dla numeru meczu typu.
+
+    ⚑ 365scores (od 03.12): mecz ma numer `s365.PRZESUNIECIE + numer 365`, a typ
+    sprzed przełączenia – numer FotMob (zastępczy 4·10⁹ + FotMob albo Sofascore
+    z pary). Najpierw para 365 z mapy (`dopasuj_mecze_znane`), potem numer
+    FotMob – ale tylko gdy mecz JEST w bazie (rozegrany przed 01.12); inaczej
+    None = mecz bez pary, szukany w terminarzu 365."""
+    eid = int(eid)
+    if dostawca.czy_365():
+        from .s365 import PRZESUNIECIE
+        r = _odwr_365(t).get(eid)
+        if r is not None:
+            return r
+        fm = eid - T.ZASTEPCZY if T.czy_zastepczy(eid) else t.mecz_fm(eid)
+        if fm is not None and (fm >= PRZESUNIECIE or (baza is not None and fm in baza)):
+            return fm
+        return None
     if T.czy_zastepczy(eid):
-        return int(eid) - T.ZASTEPCZY
+        return eid - T.ZASTEPCZY
     return t.mecz_fm(eid)
+
+
+def _odwr_365(t: T.Tozsamosc) -> dict[int, int]:
+    """{numer meczu typu: numer 365 w przestrzeni FotMob} z par mapy."""
+    from .s365 import PRZESUNIECIE
+    if getattr(t, "_odwr_365_n", -1) != len(t.mecze) or "_odwr_365" not in t.__dict__:
+        t._odwr_365 = {v: k for k, v in t.mecze.items() if k >= PRZESUNIECIE}
+        t._odwr_365_n = len(t.mecze)
+    return t._odwr_365
+
+
+def _dopasuj_365() -> dict:
+    """Argumenty `dopasuj_mecze_znane` dla 365scores: zajęte liczą się tylko
+    wśród par 365 (mecz Sofascore ma już parę FotMob z terminarza sprzed 01.12),
+    a drużyna bez pary Sofascore porównuje się nazwą z terminarza."""
+    if not dostawca.czy_365():
+        return {}
+    from .s365 import PRZESUNIECIE
+    return {"tylko_od": PRZESUNIECIE, "nazwy_z_meczu": True}
+
+
+def znane_do_dopasowania(zakres, ksiega, baza: dict, od_ts: int) -> list:
+    """Mecze znane z typów i zakresu, którym trzeba znaleźć parę u dostawcy.
+    365scores: także zastępcze FotMob (typy z 29.10–01.12), których meczu nie
+    ma w bazie – numer FotMob 365 nic nie mówi."""
+    if not dostawca.czy_365():
+        return T.znane_mecze_sofascore(zakres, ksiega, od_ts=od_ts)
+    from .s365 import PRZESUNIECIE
+    out = []
+    for z in T.znane_mecze_sofascore(zakres, ksiega, od_ts=od_ts, z_zastepczymi=True):
+        if T.czy_zastepczy(z[0]):
+            fm = z[0] - T.ZASTEPCZY
+            if fm >= PRZESUNIECIE or fm in baza:
+                continue
+        out.append(z)
+    return out
 
 
 def dociagnij_zakonczone(t: T.Tozsamosc, baza: dict[int, dict], ksiega: dict, znane, nazwy: dict[int, str],
@@ -991,7 +1054,7 @@ def dociagnij_zakonczone(t: T.Tozsamosc, baza: dict[int, dict], ksiega: dict, zn
     wiersza po numerze, a potem po nazwisku (`Zrodlo.wiersz_meczu_po_nazwie`)."""
     import time
     from datetime import datetime, timedelta, timezone
-    from . import fotmob
+    src = dostawca.modul()
     teraz = int(teraz or time.time())
     licz: Counter = Counter()
     statusy: dict[int, tuple[str, int]] = {}
@@ -1009,7 +1072,7 @@ def dociagnij_zakonczone(t: T.Tozsamosc, baza: dict[int, dict], ksiega: dict, zn
         return set(), statusy, licz
     # mecz bez pary w mapie (typ sprzed przełączenia, rozegrany po 29.10):
     # terminarz dnia + to samo dopasowanie co w cyklu (`dopasuj_mecze_znane`)
-    bez_pary = {e: k for e, k in czeka.items() if _numer_fm(t, e) is None}
+    bez_pary = {e: k for e, k in czeka.items() if _numer_fm(t, e, baza) is None}
     dni = sorted({(datetime.fromtimestamp(k, timezone.utc).date() + timedelta(days=d)).strftime("%Y%m%d")
                   for k in bez_pary.values() for d in (-1, 0)}, reverse=True)
     for i, dzien in enumerate(dni):
@@ -1017,19 +1080,19 @@ def dociagnij_zakonczone(t: T.Tozsamosc, baza: dict[int, dict], ksiega: dict, zn
             licz["terminarz_poza_budzetem"] += len(dni) - i
             break
         try:
-            mecze = fotmob.mecze_dnia(dzien)
-        except (fotmob.FotmobOdmowa, fotmob.FotmobLimit) as e:
+            mecze = src.mecze_dnia(dzien)
+        except (src.FotmobOdmowa, src.FotmobLimit) as e:
             licz["odmowa"] += 1
-            print(f"Własny statshub: dociąganie – FotMob odmówił przy terminarzu ({e})", flush=True)
+            print(f"Własny statshub: dociąganie – {dostawca.nazwa()} odmówił przy terminarzu ({e})", flush=True)
             return set(), statusy, licz
         except Exception:                                # noqa: BLE001
             licz["terminarz_blad"] += 1
             continue
-        T.dopasuj_mecze_znane(t, mecze, znane, nazwy)
+        T.dopasuj_mecze_znane(t, mecze, znane, nazwy, **_dopasuj_365())
     ligi_ze_statami = {z.get("liga_id") for z in baza.values() if z.get("staty_zawodnikow")}
     kand = []
     for eid, k in sorted(czeka.items(), key=lambda x: x[1]):
-        fm = _numer_fm(t, eid)
+        fm = _numer_fm(t, eid, baza)
         if fm is None:
             licz["bez_numeru_fotmob"] += 1
             continue
@@ -1049,10 +1112,10 @@ def dociagnij_zakonczone(t: T.Tozsamosc, baza: dict[int, dict], ksiega: dict, zn
             licz["poza_budzetem"] += len(kand) - i
             break
         try:
-            r = fotmob.mecz_do_bazy(fotmob.szczegoly_meczu(fm))
-        except (fotmob.FotmobOdmowa, fotmob.FotmobLimit) as e:
+            r = src.mecz_do_bazy(src.szczegoly_meczu(fm))
+        except (src.FotmobOdmowa, src.FotmobLimit) as e:
             licz["odmowa"] += 1
-            print(f"Własny statshub: dociąganie – FotMob odmówił przy szczegółach ({e})", flush=True)
+            print(f"Własny statshub: dociąganie – {dostawca.nazwa()} odmówił przy szczegółach ({e})", flush=True)
             break
         except Exception:                                # noqa: BLE001
             licz["blad_szczegolow"] += 1
@@ -1180,6 +1243,15 @@ def zbuduj(miesiace: int = 4, dociagnij: int = 0) -> Zrodlo:
     baza, braki = baza_meczow.wczytaj(klucze)
     if braki:
         raise RuntimeError(f"własny statshub: odczyt {braki} padł")
+    if dostawca.czy_365():
+        # most numerów 365 → FotMob: bez niego każda drużyna i każdy zawodnik
+        # dostałby nowy numer (historia od zera) – awaria odczytu = stop
+        from . import s365
+        if not s365.wczytaj_most():
+            raise RuntimeError(f"własny statshub: odczyt '{s365.KLUCZ_MOSTU}' padł")
+        if not s365.most().druzyny:
+            raise RuntimeError(f"własny statshub: most '{s365.KLUCZ_MOSTU}' pusty – najpierw jobs.s365_most")
+        s365.most().przygotuj(baza)
     hd = {}
     for i in range(10):
         hd.update(czytaj(f"hd_{i}") or {})
@@ -1190,17 +1262,23 @@ def zbuduj(miesiace: int = 4, dociagnij: int = 0) -> Zrodlo:
     # mecze znane ze statshub (zakres ostatniego cyklu, księga) – typy sprzed
     # przełączenia zostają przy swoim numerze; najpierw mecze z bazy (rozegrane
     # po 29.10 – rozliczenia), terminarz dopasowuje się w `_fm_dzien`
-    znane = T.znane_mecze_sofascore(zakres, ksiega, od_ts=int(time.time()) - 21 * 86400)
+    znane = znane_do_dopasowania(zakres, ksiega, baza, od_ts=int(time.time()) - 21 * 86400)
     n_baza, _ = T.dopasuj_mecze_znane(t, [
         {"id": k, "start_ts": v.get("ts"), "home_id": (v.get("home") or {}).get("id"),
-         "away_id": (v.get("away") or {}).get("id")} for k, v in baza.items()], znane, nazwy)
+         "away_id": (v.get("away") or {}).get("id"), "home": (v.get("home") or {}).get("name"),
+         "away": (v.get("away") or {}).get("name")} for k, v in baza.items()], znane, nazwy, **_dopasuj_365())
     statusy: dict[int, tuple[str, int]] = {}
     if dociagnij > 0:
         # świeże mecze z nierozliczonymi typami (etap 6) – PRZED indeksem
         td = time.time()
         zmienione, statusy, ld = dociagnij_zakonczone(t, baza, ksiega, znane, nazwy, dociagnij)
         zapis = baza_meczow.zapisz(baza, zmienione, []) if zmienione else {}
-        print(f"Własny statshub: dociąganie do rozliczeń {dict(ld)}; zapis bazy {zapis} "
+        most_zapis = None
+        if dostawca.czy_365():
+            from . import s365
+            most_zapis = s365.zapisz_most()
+        print(f"Własny statshub: dociąganie do rozliczeń {dict(ld)}; zapis bazy {zapis}"
+              f"{'' if most_zapis is None else f', mostu 365 {most_zapis}'} "
               f"({time.time() - td:.0f} s)", flush=True)
     t0 = time.time()
     z = Zrodlo(t, baza, bank, eventy, nazwy)

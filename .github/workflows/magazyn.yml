@@ -64,4 +64,7 @@ jobs:
           # ⚑ źródło statystyk (etap 7 planu FotMob, 01.11): własny statshub z FotMob;
           # powrót na statshub = zmienna repozytorium ZRODLO_STATYSTYK=statshub
           ZRODLO_STATYSTYK: ${{ vars.ZRODLO_STATYSTYK || 'fotmob' }}
+          # ⚑ surowe mecze (03.12): FotMob od 01.12 odrzuca zapytania (401) –
+          # zmienna repozytorium DOSTAWCA_MECZOW=365 = 365scores (sources/dostawca.py)
+          DOSTAWCA_MECZOW: ${{ vars.DOSTAWCA_MECZOW || 'fotmob' }}
         run: python scripts/backfill_magazyn_druzyn.py --wszystkie

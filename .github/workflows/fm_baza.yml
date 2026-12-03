@@ -60,6 +60,8 @@ jobs:
           # w produkcji zamiast czytać pusto: patrz magazyn_repo._w_produkcji
           STAN_REPO: ${{ vars.STAN_REPO }}
           STAN_TOKEN: ${{ secrets.STAN_TOKEN }}
+          # ⚑ surowe mecze (03.12): DOSTAWCA_MECZOW=365 = 365scores (FotMob 401 od 01.12)
+          DOSTAWCA_MECZOW: ${{ vars.DOSTAWCA_MECZOW || 'fotmob' }}
           OD: ${{ github.event.inputs.od }}
           MECZE: ${{ github.event.inputs.mecze || '560' }}
         run: |

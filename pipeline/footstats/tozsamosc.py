@@ -295,16 +295,18 @@ def nazwy_druzyn_sh(trend_lib: dict | None = None, ksiega: dict | None = None,
 # (limit „3 na mecz” i „jedna linia na stronę” nie widziały dubla), a typ sprzed
 # przełączenia nie miałby czym się rozliczyć.
 def znane_mecze_sofascore(zakres: list | None, ksiega: dict | None,
-                          od_ts: int = 0) -> list[tuple[int, int, str, str]]:
+                          od_ts: int = 0, z_zastepczymi: bool = False) -> list[tuple[int, int, str, str]]:
     """[(numer meczu Sofascore, start, gospodarz, gość)] z zapisu zakresu meczów
-    cyklu statshub i z księgi typów (mecz „A – B”), start ≥ `od_ts`."""
+    cyklu statshub i z księgi typów (mecz „A – B”), start ≥ `od_ts`.
+    `z_zastepczymi` – także numery zastępcze (typy z FotMob; od 03.12 szukamy
+    im pary w 365scores – `wlasny_statshub.znane_do_dopasowania`)."""
     out: dict[int, tuple[int, int, str, str]] = {}
     for r in zakres or []:
         try:
             e, k = int(r.get("id") or 0), int(r.get("kickoff_ts") or 0)
         except (TypeError, ValueError):
             continue
-        if e and k >= od_ts and r.get("gospodarz") and r.get("gosc") and not czy_zastepczy(e):
+        if e and k >= od_ts and r.get("gospodarz") and r.get("gosc") and (z_zastepczymi or not czy_zastepczy(e)):
             out[e] = (e, k, str(r["gospodarz"]), str(r["gosc"]))
     for r in (ksiega or {}).values():
         try:
@@ -312,22 +314,28 @@ def znane_mecze_sofascore(zakres: list | None, ksiega: dict | None,
         except (TypeError, ValueError):
             continue
         s = str(r.get("mecz") or "")
-        if e and e not in out and k >= od_ts and " – " in s and not czy_zastepczy(e):
+        if e and e not in out and k >= od_ts and " – " in s and (z_zastepczymi or not czy_zastepczy(e)):
             a, b = s.split(" – ", 1)
             out[e] = (e, k, a.strip(), b.strip())
     return list(out.values())
 
 
 def dopasuj_mecze_znane(t: "Tozsamosc", mecze_fm: list[dict], znane, nazwy: dict[int, str],
-                        tol_s: int = TOL_MECZU_PO_PARZE_S) -> tuple[int, Counter]:
+                        tol_s: int = TOL_MECZU_PO_PARZE_S, tylko_od: int = 0,
+                        nazwy_z_meczu: bool = False) -> tuple[int, Counter]:
     """Mecz FotMob bez pary w mapie ← znany mecz Sofascore z `znane`, gdy OBIE
     zmapowane drużyny zgadzają się z nazwami Sofascore (≥ PROG_NAZWISKA – jak
     nazwiska, każda strona osobno) i start różni się najwyżej o `tol_s`
     (przełożona godzina; drużyna nie gra dwa razy w dwa dni). Para jednoznaczna:
     przy dwóch kandydatach równie dobrych mecz zostaje zastępczy. Dopisuje do
-    `t.mecze`; zwraca (ile dopisano, liczniki)."""
+    `t.mecze`; zwraca (ile dopisano, liczniki).
+
+    365scores (03.12): `tylko_od` – zajęte są tylko mecze z parą o numerze
+    źródła ≥ `tylko_od` (mecz Sofascore ma już parę FotMob z terminarza sprzed
+    01.12, a jego mecz 365 to drugi numer tego samego meczu); `nazwy_z_meczu` –
+    drużyna bez pary Sofascore porównuje się nazwą z terminarza (`home`/`away`)."""
     licz: Counter = Counter()
-    zajete = set(t.mecze.values())
+    zajete = {v for k, v in t.mecze.items() if k >= tylko_od}
     n = 0
     for m in mecze_fm:
         try:
@@ -337,14 +345,17 @@ def dopasuj_mecze_znane(t: "Tozsamosc", mecze_fm: list[dict], znane, nazwy: dict
         if fid in t.mecze:
             continue
         h, a = t.druzyny.get(int(m.get("home_id") or 0)), t.druzyny.get(int(m.get("away_id") or 0))
-        if not h or not a or not nazwy.get(h) or not nazwy.get(a):
+        n_h, n_a = nazwy.get(h) if h else None, nazwy.get(a) if a else None
+        if nazwy_z_meczu:
+            n_h, n_a = n_h or m.get("home"), n_a or m.get("away")
+        if not n_h or not n_a:
             licz["bez_druzyn"] += 1
             continue
         kand = []
         for e, k, nh, na in znane:
             if e in zajete or abs(k - ts) > tol_s:
                 continue
-            ph, pa = podobienstwo_nazwisk(nazwy[h], nh), podobienstwo_nazwisk(nazwy[a], na)
+            ph, pa = podobienstwo_nazwisk(n_h, nh), podobienstwo_nazwisk(n_a, na)
             if ph >= PROG_NAZWISKA and pa >= PROG_NAZWISKA:
                 kand.append((-(ph + pa), abs(k - ts), e))
         if not kand:
