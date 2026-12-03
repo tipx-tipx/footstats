@@ -53,6 +53,7 @@ from datetime import datetime, timedelta, timezone
 from curl_cffi import requests
 
 from .. import diagnostyka
+from . import bbc_opta
 
 BASE = "https://webws.365scores.com/web"
 # doba terminarza = doba UTC (jak `fotmob.mecze_dnia` z `by_date`)
@@ -94,7 +95,8 @@ _cache: dict[str, dict] = {}
 
 def statystyki() -> dict:
     return {"zapytania": _licznik["zapytania"], "z_pamieci": _licznik["z_pamieci"],
-            "ponowienia": _licznik["ponowienia"], "odmowa": _stan["wstrzymany"]}
+            "ponowienia": _licznik["ponowienia"], "odmowa": _stan["wstrzymany"],
+            **({"bbc": bbc_opta.statystyki()} if bbc_opta.statystyki()["zapytania"] else {})}
 
 
 def wyczysc() -> None:
@@ -428,6 +430,17 @@ def szczegoly_meczu(mecz_id: int) -> dict:
             out["stats"]["h1"] = _get("game/stats/", games=gid, filterId=6).get("statistics") or []
             if powod in ("AET", "Pen") and _ma_dogrywke(g):
                 out["stats"]["h2"] = _get("game/stats/", games=gid, filterId=8).get("statistics") or []
+    # Ekstraklasa i Szkocja: 365 nie ma tam mapy strzałów – relacja Opta z BBC
+    # (rynki zza pola / głową / 1. połowa zawodników, `bbc_opta`)
+    comp = int(g.get("competitionId") or 0)
+    if status == "finished" and comp in bbc_opta.LIGI_365 and out["stats"].get("all") and not _mapa(g)[1]:
+        try:
+            out["bbc"] = bbc_opta.pobierz(comp, _ts(g.get("startTime")),
+                                          (g.get("homeCompetitor") or {}).get("name") or "",
+                                          (g.get("awayCompetitor") or {}).get("name") or "")
+        except Exception as e:      # BBC nie blokuje meczu: zapis bez mapy, jak dotąd
+            bbc_opta.licz["blad"] += 1
+            diagnostyka.cichy("s365", "bbc_opta", e)
     return out
 
 
@@ -748,7 +761,7 @@ def mecz_do_bazy(dane: dict) -> dict:
             aid_s = int(o.get("athleteId") or o.get("id") or 0)
             sedzia = {"id": _MOST.sedzia(aid_s, str(o["name"])), "nazwa": str(o["name"]), "kraj": None}
             break
-    return {
+    rekord = {
         "id": PRZESUNIECIE + int(g.get("id") or 0),
         "ts": _ts(g.get("startTime")),
         "liga_id": liga_id, "liga_grupa": grupa, "liga": liga, "kraj": kraj,
@@ -769,6 +782,9 @@ def mecz_do_bazy(dane: dict) -> dict:
                       s["syt"], s["cialo"], int(s["celny"]), int(s["zablok"]), int(s["w_polu"]),
                       s["okres"], s["min"], int(s["gol"])] for s in strzaly] if jest_mapa else []),
     }
+    if dane.get("bbc") and not jest_mapa:
+        bbc_opta.latka(rekord, dane["bbc"])
+    return rekord
 
 
 # -------------------------------------------------------------- przed meczem ----
