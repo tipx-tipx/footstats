@@ -111,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     ligi_ze_statami = {z.get("liga_id") for z in baza.values() if z.get("staty_zawodnikow")}
     zakres = Counter()
     kand = []
+    z_fotmob = baza_meczow.mecze_fotmob(baza) if dostawca.czy_365() else {}
     for m in mecze_fm:
         if m["status"] != "finished":
             continue
@@ -121,6 +122,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
         stary = baza.get(m["id"])
         if stary is None:
+            fm = baza_meczow.numer_fotmob(z_fotmob, m["home_id"], m["away_id"], m["start_ts"])
+            if fm is not None and baza[fm].get("staty_zawodnikow"):
+                zakres["juz_z_fotmob"] += 1       # ten sam mecz pod numerem FotMob
+                continue
             kand.append(m)
         elif (not stary.get("staty_zawodnikow") and stary.get("liga_id") in ligi_ze_statami
               and teraz - m["start_ts"] < DNI_DOPELNIENIA * 86400):

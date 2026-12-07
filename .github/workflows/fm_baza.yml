@@ -34,8 +34,9 @@ concurrency:
 jobs:
   baza:
     runs-on: ubuntu-24.04
-    # 560 meczów × ~3 s ≈ 28 min + odczyt trend_lib
-    timeout-minutes: 50
+    # 365scores (07.12): mecz = 3 zapytania, 400 meczów trwało 41 min, a limit
+    # zapytań dopuszcza ~530; przebieg ubity limitem czasu nie zapisuje nic
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
 

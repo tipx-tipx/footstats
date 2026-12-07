@@ -35,6 +35,7 @@ from . import supa
 from .sources import fotmob
 
 KLUCZ_WZOR = "fm_baza_{}"
+PRZESUNIECIE_365 = 2_000_000_000      # = s365.PRZESUNIECIE (mecz z 365scores)
 
 # kolejność pól zawodnika w zapisie zwięzłym; nowe pola TYLKO na końcu –
 # starszy zapis (krótsza lista) odtwarza się z None w brakujących polach
@@ -90,6 +91,48 @@ def _bogatszy(nowy: dict, stary: dict) -> bool:
     return ile(nowy) > ile(stary)
 
 
+# ⚑ TEN SAM MECZ POD DWOMA NUMERAMI (07.12). Przy przejściu na 365scores 29
+# meczów z 1–4.12 było już w bazie z FotMob (pobrały je rozliczenia), a job
+# dociągnął je drugi raz pod numerem 365 – historia zawodnika i drużyny
+# liczyłaby jeden mecz podwójnie. Te same drużyny (numery FotMob po moście)
+# i start ±3 h = jeden mecz.
+TOL_DUBLA_S = 3 * 3600
+
+
+def _para(z: dict) -> tuple[int, int]:
+    return int((z.get("home") or {}).get("id") or 0), int((z.get("away") or {}).get("id") or 0)
+
+
+def mecze_fotmob(baza: dict[int, dict]) -> dict[tuple[int, int], list[tuple[int, int]]]:
+    """{(gospodarz, gość): [(start, numer)]} meczów zapisanych z numerem FotMob."""
+    out: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
+    for mid, z in baza.items():
+        if int(mid) < PRZESUNIECIE_365 and all(_para(z)):
+            out[_para(z)].append((int(z.get("ts") or 0), int(mid)))
+    return dict(out)
+
+
+def numer_fotmob(indeks: dict, home_id: int, away_id: int, ts: int) -> int | None:
+    """Numer FotMob meczu, który baza już ma (`indeks` z `mecze_fotmob`), albo None."""
+    return next((m for t, m in indeks.get((int(home_id or 0), int(away_id or 0)), ())
+                 if abs(t - int(ts or 0)) <= TOL_DUBLA_S), None)
+
+
+def usun_duble(baza: dict[int, dict]) -> int:
+    """Zostaw jeden zapis meczu: FotMob (pod jego numerem stoją typy sprzed
+    przełączenia), chyba że 365 ma więcej danych. Zwraca, ile zapisów zdjęto."""
+    indeks = mecze_fotmob(baza)
+    n = 0
+    for mid in [m for m in baza if int(m) >= PRZESUNIECIE_365]:
+        z = baza[mid]
+        fm = numer_fotmob(indeks, *_para(z), z.get("ts"))
+        if fm is None or fm not in baza:
+            continue
+        del baza[fm if _bogatszy(z, baza[fm]) else mid]
+        n += 1
+    return n
+
+
 # ------------------------------------------------------------- odczyt/zapis --
 def wczytaj(miesiace: list[str]) -> tuple[dict[int, dict], list[str]]:
     """{id meczu FotMob: zapis zwięzły} z podanych kluczy miesięcy + lista
@@ -104,6 +147,7 @@ def wczytaj(miesiace: list[str]) -> tuple[dict[int, dict], list[str]]:
             continue
         for mid, zapis in (dane or {}).items():
             baza[int(mid)] = zapis
+    usun_duble(baza)
     return baza, braki
 
 
@@ -148,6 +192,7 @@ def zapisz(baza: dict[int, dict], miesiace: set[str], nieprzeczytane: list[str])
             nasz = baza.get(int(mid))
             if nasz is None or _bogatszy(z, nasz):
                 baza[int(mid)] = z
+        usun_duble(baza)
         czesc = {str(mid): z for mid, z in baza.items() if klucz_miesiaca(z["ts"]) == k}
         wynik[k] = bool(supa.put_key(k, czesc))
     return wynik

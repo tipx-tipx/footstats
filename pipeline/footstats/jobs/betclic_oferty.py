@@ -200,6 +200,12 @@ def _main() -> int:
                             "player_names": paczka.get("player_names") or {}}
         pobrane += 1
 
+    # ⚑ BEZPIECZNIK PORÓWNUJE Z ŻYWĄ CZĘŚCIĄ PAMIĘCI (07.12). Po przerwie
+    # (cykl stał 01–07.12) w bazie leżało 1,6 MB wygasłej oferty i nowy,
+    # poprawny zapis 0,5 MB był wstrzymywany w każdym przebiegu. Wpisy, które
+    # rotacja i tak by wyrzuciła, nie są dorobkiem do ochrony.
+    waga_zywych = supa.waga(bc_rotuj_pamiec(pamiec_raw or {}, kolejnosc, teraz,
+                                            MAX_MECZOW_W_PAMIECI_BC))
     pamiec = bc_rotuj_pamiec(pamiec, kolejnosc, teraz, MAX_MECZOW_W_PAMIECI_BC)
     rynki = {
         mk
@@ -212,7 +218,8 @@ def _main() -> int:
           f"pominięte zakłady z części meczu (połowa/dogrywka) {czesc_meczu}, "
           f"rynki zawodników odrzucone: dwie ceny jednej linii {konflikty}, "
           f"kurs spada mimo wyższej linii {niespojne}")
-    if (pobrane or puste) and not supa.put_key_bezpiecznie(BETCLIC_KLUCZ, pamiec):
+    if (pobrane or puste) and not supa.put_key_bezpiecznie(
+            BETCLIC_KLUCZ, pamiec, waga_poprzednia=waga_zywych):
         print("UWAGA: zapis oferty Betclica NIE POWIÓDŁ SIĘ")
         return 1
     return 0

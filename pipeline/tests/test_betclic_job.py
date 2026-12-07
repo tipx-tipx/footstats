@@ -63,7 +63,7 @@ def test_padniety_odczyt_pamieci_konczy_bez_zapisu(monkeypatch):
 
     zapisy = []
     monkeypatch.setattr(J.supa, "put_key_bezpiecznie",
-                        lambda k, v: zapisy.append((k, v)) or True)
+                        lambda k, v, **kw: zapisy.append((k, v)) or True)
     monkeypatch.setattr(J.betclic, "paruj_mecze",
                         lambda *a, **kw: ({}, []))
     assert J.main() == 1
@@ -74,7 +74,7 @@ def test_brak_meczow_konczy_sie_spokojnie(monkeypatch):
     monkeypatch.setattr(J.supa, "get_key", lambda k: [])
     zapisy = []
     monkeypatch.setattr(J.supa, "put_key_bezpiecznie",
-                        lambda k, v: zapisy.append(k) or True)
+                        lambda k, v, **kw: zapisy.append(k) or True)
     assert J.main() == 0
     assert zapisy == []
 
@@ -103,7 +103,7 @@ def test_jeden_zepsuty_mecz_nie_zabija_przebiegu(monkeypatch):
     monkeypatch.setattr(J.betclic, "kursy_zawodnikow", _kursy)
     zapisy = {}
     monkeypatch.setattr(J.supa, "put_key_bezpiecznie",
-                        lambda k, v: zapisy.update({k: v}) or True)
+                        lambda k, v, **kw: zapisy.update({k: v}) or True)
 
     assert J.main() == 0
     assert list(zapisy[J.BETCLIC_KLUCZ]) == ["2"]
@@ -145,8 +145,36 @@ def test_kazdy_przebieg_odswieza_takze_mecze_z_pamieci_i_bierze_zakres_cyklu(mon
     monkeypatch.setattr(J.betclic, "kursy_zawodnikow", _kursy)
     zapisy = {}
     monkeypatch.setattr(J.supa, "put_key_bezpiecznie",
-                        lambda k, v: zapisy.update({k: v}) or True)
+                        lambda k, v, **kw: zapisy.update({k: v}) or True)
     assert J.main() == 0
     assert klucze_czytane[0] == J.ZAKRES_MECZOW_KLUCZ
     assert sorted(pytano) == [11, 22]
     assert "nowy" in zapisy[J.BETCLIC_KLUCZ]["1"]["players"]
+
+def _przebieg_z_pamiecia(monkeypatch, pamiec):
+    """Jeden mecz z małą ofertą przy podanej pamięci; prawdziwy bezpiecznik."""
+    kick = int(time.time()) + GODZINA
+    monkeypatch.setattr(J.supa, "get_key", lambda k: [_mecz(1, kick, home="A", away="B")])
+    monkeypatch.setattr(J.supa, "get_key_ok", lambda k: (pamiec, True))
+    monkeypatch.setattr(J.betclic, "paruj_mecze",
+                        lambda *a, **kw: ({1: {"id": 11, "nazwa": "A - B"}}, []))
+    monkeypatch.setattr(J.betclic, "kursy_zawodnikow",
+                        lambda i: {"players": {"nowy": {"shots": {1.5: {"over": 2.0}}}}})
+    zapisy = {}
+    monkeypatch.setattr(J.supa, "put_key", lambda k, v: zapisy.update({k: v}) or True)
+    return J.main(), zapisy
+
+
+def test_wygasla_oferta_nie_blokuje_zapisu(monkeypatch):
+    """⚑ 07.12: po tygodniu przerwy 1,6 MB starej oferty wstrzymywało zapis nowej."""
+    duza = {"players": {"x" * (J.supa.MIN_WAGA_BEZPIECZNIKA * 3): {}}}
+    stara = {"77": {"ts": int(time.time()) - 6 * 86400, **duza}}
+    kod, zapisy = _przebieg_z_pamiecia(monkeypatch, stara)
+    assert kod == 0 and list(zapisy[J.BETCLIC_KLUCZ]) == ["1"]
+
+
+def test_bezpiecznik_dalej_chroni_zywa_oferte(monkeypatch):
+    """Świeża duża oferta tego samego meczu znika do kilku linii = zapis wstrzymany."""
+    duza = {"players": {"x" * (J.supa.MIN_WAGA_BEZPIECZNIKA * 3): {}}}
+    kod, zapisy = _przebieg_z_pamiecia(monkeypatch, {"1": {"ts": int(time.time()) - 60, **duza}})
+    assert kod == 1 and zapisy == {}

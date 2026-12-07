@@ -95,6 +95,38 @@ def test_zapisz_pomija_miesiac_nieprzeczytany(monkeypatch):
     assert set(zapisane["fm_baza_202610"]) == {str(r["id"])}
 
 
+def _dubel_365(r, **zmiany):
+    return {**copy.deepcopy(r), "id": B.PRZESUNIECIE_365 + 5, **zmiany}
+
+
+def test_przesuniecie_365_zgodne_ze_zrodlem():
+    from footstats.sources import s365
+    assert B.PRZESUNIECIE_365 == s365.PRZESUNIECIE
+
+
+def test_ten_sam_mecz_z_fotmob_i_365_liczy_sie_raz(monkeypatch):
+    """⚑ 07.12: 29 meczów z 1–4.12 było w bazie pod numerem FotMob i 365."""
+    r = _rek("mecz_pl_5795494.json.gz")
+    dane = {str(r["id"]): B.spakuj(r), str(B.PRZESUNIECIE_365 + 5): B.spakuj(_dubel_365(r, ts=r["ts"] + 900))}
+    monkeypatch.setattr(supa, "get_key_ok", lambda k: (dane, True))
+    baza, _ = B.wczytaj(["fm_baza_202610"])
+    assert set(baza) == {r["id"]}
+    # zapis scala ze świeżą wersją klucza – dubel nie wraca
+    zapisane = {}
+    monkeypatch.setattr(supa, "put_key", lambda k, v: zapisane.update({k: v}) or True)
+    B.zapisz(baza, {"fm_baza_202610"}, [])
+    assert set(zapisane["fm_baza_202610"]) == {str(r["id"])} and set(baza) == {r["id"]}
+
+
+def test_dubel_wygrywa_bogatszy_a_inny_mecz_zostaje():
+    r = _rek("mecz_pl_5795494.json.gz")
+    baza = {r["id"]: B.spakuj({**r, "mapa_strzalow": False}), B.PRZESUNIECIE_365 + 5: B.spakuj(_dubel_365(r))}
+    assert B.usun_duble(baza) == 1 and set(baza) == {B.PRZESUNIECIE_365 + 5}
+    # ta sama para drużyn innego dnia to inny mecz
+    baza = {r["id"]: B.spakuj(r), B.PRZESUNIECIE_365 + 5: B.spakuj(_dubel_365(r, ts=r["ts"] + 3 * 86400))}
+    assert B.usun_duble(baza) == 0 and len(baza) == 2
+
+
 def test_indeksy_druzyn_i_zawodnikow():
     rek = [_rek(p) for p in PLIKI]
     baza = {}
